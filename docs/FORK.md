@@ -1,0 +1,346 @@
+# HylosGod/aurral fork
+
+## Design goal
+
+**Full Beets parity: "if Beets can do it, Aurral can do it."**
+
+- Every metadata provider Beets supports is available in Aurral, plus any extra
+  providers the user adds (he supplies tokens/logins for each).
+- Every cleanup and enrichment step that can be stacked on Beets can be stacked
+  on Aurral, for both metadata enrichment and file organization.
+- Providers and cleanup steps are **selectable options in Aurral's UI**, each with
+  enable/disable, priority, and its own token/login fields. Nothing is hardcoded on.
+- The cleanup engine is the user's **own Beets** (**bring your own Beets**). The
+  fork does not bundle or pin a Beets build; anyone who downloads the fork
+  connects the Beets they built or installed themselves. Aurral discovers that
+  build's version and plugins and runs it through a config overlay. It runs
+  nightly between **3 and 5 AM** (or a chosen morning time), one job at a time,
+  with a dry-run preview and a run log.
+
+## Bring-your-own-Beets
+
+- **Connect:** settings for the `beet` executable path, an optional venv path,
+  and an optional path to the user's own Beets config. Auto-detect order:
+  explicit setting, `PATH`, `~/.local/bin`, venv setting.
+- **Discover:** parse `beet version` (Beets version + loaded plugins) and
+  optionally `beet config`, so the UI offers only what that local build supports.
+- **Configure:** Aurral writes a separate `overlay.yaml` and runs
+  `beet -c <overlay> ...`. The user's own Beets config is never modified.
+- **Run:** scheduled nightly 3-5 AM (or a chosen morning time), one job at a
+  time, dry-run by default, every run logged in `fork.db`.
+
+See `backend/fork/beets/README.md`.
+
+**Status (Dec 9, 2026, uncommitted):** connect + discover are built. Aurral finds `beet`
+(setting, `PATH`, `~/.local/bin`, venv), runs only read-only `beet version` (and
+`beet config` when "Read `beet config`" is on), and registers **one provider per loaded
+metadata plugin** as `beets:<plugin>` (sources such as musicbrainz, discogs, deezer,
+spotify, beatport, bandcamp, chroma; enrichment such as fetchart, lyrics, lastgenre,
+mbsync; and any unknown/third-party plugin). They appear on the Metadata providers page
+automatically, **off until enabled**, after the 8 core providers (priority 300+). A Beets
+provider is not queried live; enabling it adds its plugin to the Aurral overlay for
+Beets runs, and what Beets finds comes back through the library sync below. Pure
+utility plugins (web, info, media-server updaters...) and cleanup steps (ftintitle,
+zero, scrub...) are reported in discovery but not listed as providers. The Beets core
+(`backend/fork/beets/`) imports only Node built-ins and its own files, so it can later
+be bundled into a stock Aurral API-1 plugin; a test enforces that boundary.
+
+## Core provider set (first build)
+
+| Provider                                         | Credentials          | Capabilities                                       | Beets plugin (if the user's build has it) |
+| ------------------------------------------------ | -------------------- | -------------------------------------------------- | ----------------------------------------- |
+| MusicBrainz (existing service)                   | none                 | artist search, catalog, album/track lookup, genres | musicbrainz, mbsync                       |
+| AcoustID fingerprinting                          | API key (+ `fpcalc`) | fingerprint                                        | chroma                                    |
+| Deezer                                           | none (public API)    | artist search, catalog, lookups, art               | deezer                                    |
+| Spotify                                          | client ID + secret   | artist search, catalog, lookups, art               | spotify                                   |
+| Discogs                                          | personal token       | artist search, catalog, lookups, art, genres       | discogs                                   |
+| Album art (Cover Art Archive + fetchart sources) | none                 | art                                                | fetchart, embedart                        |
+| Lyrics (LRCLIB)                                  | none                 | lyrics                                             | lyrics                                    |
+| Last.fm genres                                   | API key              | genres                                             | lastgenre                                 |
+
+**Soulseek (slskd) is download-only. It is not a metadata source and is never
+used for metadata or fallback.**
+
+## Artist-search failure modes
+
+1. **Empty catalog**: MusicBrainz has the artist but no albums.
+   Test case: _Sticky Fingerz_ (MB `b631622d-209b-40e8-9fe1-f5a8bcf70d6c`), songs
+   "I Am Money" and "Get It Up" (believed to be on the same album).
+2. **Missing artist**: MusicBrainz has no entry.
+   Test case: _Crime Affiliates_ (Deezer lists 1 album).
+
+Both fall back to the other **enabled metadata providers** in priority order
+(`backend/fork/metadata/fallback.ts`). Artists with no MBID get a fork-local ID
+stored in `fork.db`.
+
+## Layout and rebase rules
+
+- All fork code lives in `backend/fork/` (and later `frontend/src/fork/`).
+- Fork data lives in a separate `fork.db` beside `aurral.db`, with its own
+  `user_version`. Fork migrations never touch `aurral.db` or upstream's schema version.
+- Upstream files are touched only at small, listed wiring points. Each touched line is
+  marked `Fork wiring point` in the source. Current list (15 files):
+  1. `backend/routes/api.ts`: mounts `backend/fork/routes/metadataProviders.ts` (which
+     also mounts `forkTools.ts`) under `/api/fork`.
+  2. `backend/server.ts`: starts/stops the fork's nightly timer (`backend/fork/scheduler.ts`).
+  3. `backend/services/libraryFileScanner.ts`: `forkScanExclusion()` skips the
+     clean-version quarantine folder and (opt-in) Beets folders; `forkScanMetadata()`
+     keeps IDs an applied ID correction gave a file, so a rescan doesn't undo it.
+  4. `backend/services/libraryFiles/cleanup.ts`: "Clean up Library" leaves quarantined
+     clean versions alone and skips tag-fill for files Beets identified
+     (`isIdentifiedByOutsideIndex()`).
+  5. `backend/services/playlists/flowPlaylistConfig.ts`: hidden clean versions stay out
+     of saved playlists and flows (`forkFilterPlaylistTracks()`).
+  6. `frontend/src/pages/Settings/settingsSections.ts`: shows the hidden `metadata`
+     section as "Metadata providers" in the Music group, directly below Downloads, plus
+     search keywords.
+  7. `frontend/src/pages/Settings/sections/MetadataSection.tsx`: renders
+     `frontend/src/fork/MetadataProvidersGroups.tsx`.
+  8. `backend/services/downloadJobs/downloadWorker.ts`: the worker loop doesn't start
+     the next queued download while the temp-folder space gate is tripped (rechecks every 30 s).
+  9. `backend/services/download/sourcePipeline.ts`: the download phase waits (30 s) while
+     the gate is tripped; track and album finalize wait before moving into the Library when
+     the move wouldn't free the temp folder.
+  10. `backend/services/slskdOrchestrator.ts`: slskd finalize waits before the move under the
+      same rule.
+  11. `frontend/src/pages/ActivityPage.tsx`: space-gate banner on the Downloads queue view.
+  12. `frontend/src/pages/Settings/sections/LibrarySection.tsx`: space-gate settings group
+      below "Library folder".
+  13. `backend/services/providers/metadataProvider.ts`: appends provider-only artists and
+      albums cached in `fork.db` to `searchArtists`, `searchAlbums` and
+      `searchUnifiedCatalog` (`backend/fork/search/catalogMerge.ts`), so `/api/search`
+      and `/api/search/unified` find them under their fork-local IDs.
+  14. `backend/services/unifiedSearchService.ts`: `hasMbid` is true only for real UUIDs,
+      so a fork-local artist ID is never mistaken for a MusicBrainz MBID.
+  15. `backend/services/managedSlskd.ts`: a managed slskd forced share scan gets thirty
+      minutes to finish before startup is declared failed (a large shared library on a
+      spinning disk needs it), and a launch that fails before commit schedules a retry
+      with backoff instead of leaving slskd down until the next restart.
+- Provider HTTP traffic reuses upstream clients (MusicBrainz/AurralBrainz, Deezer,
+  LRCLIB), which already cache, pace, and back off. New providers need the same.
+
+## Policies (built Dec 9, 2026)
+
+- Version type (`policies/explicitFilter.ts`): Explicit only (default), Clean only or
+  Both; global, per genre and per artist (artist beats genre beats global). Only the
+  global choice is in the UI; the API stores all three scopes.
+- Clean-version stripping (`policies/cleanVersion.ts` detection,
+  `policies/cleanVersionStore.ts` preview/apply/revert, `policies/cleanVersionPurge.ts`
+  the opt-in file quarantine move). See "Clean-version stripping" below.
+- The Plexamp request-flow placeholder (`policies/plexampRequests.ts`) was deleted: it
+  had no code behind it and the design is still an open question below.
+
+## Clean-version stripping (built Dec 9, 2026)
+
+- **Detection** combines title markers (title, `trackdisambig`, album disambiguation,
+  bracketed "(Clean)", "[Radio Edit]", "Edited", "Clean Version"...), explicit flags
+  (Deezer `explicit_content_lyrics` / `explicit_lyrics`, Spotify `explicit`,
+  MusicBrainz/Beets flex fields, `rtng` / `ITUNESADVISORY` file tags when "read file
+  tags" is on) and duration-tolerant pairing with an explicit partner in the same
+  album/artist. Every candidate gets a confidence (high/medium/low) and reasons.
+- **False positives:** a song literally titled "Clean", a clean-only release (no
+  explicit partner anywhere) and anything low-confidence go to review and are never
+  auto-selected. Medium is selectable only with "include medium".
+- **Actions:** remove from playlists, hide (quarantine in Aurral), or flag only. Every
+  action is preview -> approve that exact preview (run id + hash; a changed row makes
+  the run stale) -> apply -> run log -> revert. Files are never deleted. The optional
+  file quarantine move is off by default, opt-in per apply, confined to the configured
+  quarantine folder, refuses cross-filesystem moves and overwrites, and reverts by
+  moving the file back.
+- **Honoured elsewhere:** scans skip the quarantine folder, Clean up Library leaves
+  quarantined files alone, and saved playlists/flows drop hidden clean versions
+  (wiring points 3-5).
+- **Not yet:** genre categories don't change when a version is hidden (the track stays
+  in the library tables); download selection doesn't use version type yet.
+
+## Outside index and Beets library sync (built)
+
+Aurral gets a general outside-index feature in fork code, so another tool's index of the music drives can feed Aurral's library. Beets is the first source that uses it.
+
+- **Off by default.** Aurral accepts outside indexed folders, but the connection is switched off until something turns it on. A stock install of the fork behaves like upstream.
+- **The Beets plugin switches it on.** Once the Beets plugin is installed and finds a working local `beet`, the plugin turns the outside-index connection on for the folders Beets manages. The user can switch it back off in settings.
+- **Generic, not Beets-only.** The outside-index side takes any source's index for a drive or folder, marked with where it came from (same pattern as `friendLibraryService.ts`), so other indexers can plug in later.
+- **Nightly sync with a preview.** After each nightly Beets run, the sync copies Beets' library (`library.db`, read-only, short reads outside Beets' write window; `beet ls` / `beet export` as the fallback) into Aurral's library. It shows a preview of what will be added, changed and removed before applying.
+- **No double scanning.** Folders managed by Beets are excluded from Aurral's own scans while the connection is on, so the same songs don't appear twice.
+- **Fix old paths first.** The 7,694 songs still stored under the old `/run/media/user/Music` path are corrected to `/mnt/music` before the first sync.
+- **Renames and moves.** When Beets renames or moves a file, the sync updates the existing song in Aurral instead of adding a new copy.
+- **Storage stays put.** The sync never moves or restructures files and never touches official Aurral data outside the fork's tables and the outside-index entries.
+
+**Built (Dec 9, 2026, uncommitted):**
+
+- `fork.db` migration 3: `fork_outside_index_sources` (generic, one row per indexer; Beets is `beets`, off by default, `auto_enabled_at` makes the "Beets switches it on" step happen once only), `fork_outside_index_entries` (per file: path as Aurral sees it, Beets item id, title/artist/album/track/disc/year/duration, recording/release/release-track/release-group/artist/album-artist MBIDs, data source, `identified`), `fork_outside_index_runs` (every preview/apply with summary, sample, plan hash, errors).
+- Reading Beets: `library.db` opened with `node:sqlite` `readOnly` + `PRAGMA query_only`, in 2,000-row id-keyed batches; fallback `beet export -f jsonlines` (if the export plugin is loaded) or `beet ls -f`. Path mappings rewrite Beets' paths to Aurral's (e.g. `/mnt/music` -> `/music`).
+- Preview: diff by path, then by recording MBID (renames/moves update the existing entry), listing adds, changes (with changed fields and newly identified tracks), removes, and a plan hash. Preview writes no entries.
+- Apply: re-reads Beets and applies only if the plan hash still matches the approved preview (otherwise "preview again"), in one fork.db transaction.
+- Nightly hook: every 10 minutes the fork timer checks the Beets schedule window (default 03:00-05:00 local); once per day it re-probes Beets and records a preview. It applies on its own only when "Apply nightly without asking" is on (off by default).
+- `isIdentifiedByOutsideIndex()` / `partitionByOutsideIdentification()` in `backend/fork/outsideIndex/store.ts` are the skip check for the fork's per-track provider cascade and cleanup.
+
+**Also built (Dec 9, 2026, second pass):**
+
+- **ID correction** (`outsideIndex/idCorrection.ts`, `changes/`): pushes Beets'
+  recording/release/release-group/artist IDs (and, optionally, album and artist rows)
+  into Aurral's `library_tracks` / `library_albums` / `library_artists` with preview ->
+  approve -> apply -> run log -> revert. Fills empty fields by default; "overwrite" also
+  replaces differing ones. Conflicts (e.g. an MBID already used by another row) are
+  listed and skipped. Applied IDs are recorded in `fork_identity_overrides` so a rescan
+  keeps them. Search index and library query cache are refreshed for touched rows.
+- **Scans and cleanup honour the outside index:** cleanup skips tag-fill for files
+  `isIdentifiedByOutsideIndex()` says Beets identified; "Exclude Beets folders from
+  Aurral scans" (off by default) skips the Beets music directory (stored at save time).
+- **Path fix tool** (`changes/pathFix.ts`): rewrites a path prefix (default
+  `/run/media/user/Music` -> `/mnt/music`) in Aurral's track/file rows with preview,
+  approval, optional on-disk existence check, run log and revert. Built and tested on
+  fixtures; **not run on live data**.
+- **Flexible attributes and album fields:** the reader keeps `item_attributes` (e.g.
+  `data_source`, `deezer_track_id`, `itunesadvisory`), extra item columns (isrc, genre,
+  trackdisambig...) and album columns plus `album_attributes` (e.g. `discogs_albumid`).
+- **Installed but not enabled plugins** (e.g. discogs on the user's Beets) are found by
+  scanning the `beetsplug` package and shown as "Beets · installed"; enabling one adds it
+  to the Aurral overlay only.
+
+### Beets is the authority on identification (built; applied through ID correction)
+
+Added Dec 9, 2026. Driven by the MusicBrainz no-match diagnosis of Clean up Library run #4. There were 1,694 unmatched tracks. In 1,217 of them, the release-track ID points at a different edition of the same album, and most of those files are Soulseek downloads. The rest are mostly combined artist names, like "21 Savage, Metro Boomin", and tagless files.
+
+- **Beets' `library.db` is the source of truth for whether a track is identified.** If Beets has matched a track, the sync treats it as identified. Aurral's own matching never overrides that.
+- **Corrected IDs go along with the sync.** Once Beets fixes a track, the sync pushes the corrected MusicBrainz IDs and metadata into Aurral's copy of that track. That covers fixed mismatched edition IDs, split combined artists, and newly tagged files. The IDs pushed are the recording, release, release-track, release-group and artist IDs, plus album artist, artist credits, title, album, track and disc number, and year.
+- **Marked as identified, so no re-querying.** Aurral flags those tracks as identified by Beets. Cleanup runs and the metadata-provider cascade skip them, so they're no longer sent to MusicBrainz, Deezer or the others, and they no longer show up as unmatched. That also takes load off MusicBrainz's rate limit.
+- **No duplicates.** The sync updates the existing Aurral track in place, matched by file path first and then by recording ID. It doesn't add a new track. Albums and artists are merged by their MusicBrainz IDs, so a corrected artist credit doesn't create a second artist.
+- **When Beets hasn't matched a track,** it stays unmatched in Aurral and goes through the normal provider cascade as it does today.
+- **Out of scope here:** Aurral writing tags itself. Writing tags to the files stays Beets' job.
+- **The preview shows these changes.** The nightly sync preview lists the tracks that will become identified and the IDs that will change, before anything is applied.
+
+### Where it lives in settings
+
+- **Category:** a "Metadata providers" page in Settings, under the Music group next to Downloads. Upstream already has a hidden `metadata` section (`frontend/src/pages/Settings/settingsSections.ts`, holding only the "Metadata server" option), so the fork shows that section, renames it "Metadata providers", and moves it to the Music group instead of adding a brand-new category.
+- **Sidebar placement:** "Metadata providers" sits directly below "Downloads" in the settings sidebar. In the sidebar the user runs today (Server, General, Connection, Users, Library, Monitoring, Downloads) that makes it the last entry, right after Downloads; in the newer upstream layout (Music group: Library, Downloads) it is the next entry in the same group. Below fits better than above because the order then follows the music flow: library, then getting files, then tagging them.
+- **Version type preference:** the Metadata providers page has a "Version type" setting with three choices: Explicit only, Clean only, or Both. the user's default is **Explicit only** (explicit/unedited versions; no clean versions). It drives clean-version stripping (`backend/fork/policies/explicitFilter.ts`, `cleanVersion.ts`). Using it when picking which release to download/match is not wired yet.
+- **Why not "Indexers" or Downloads:** Downloads already lists Prowlarr's search indexers for finding files, so an "Indexers" name would clash, and mixing metadata sources into Download clients would blur download-only sources like Soulseek with metadata sources.
+- **What's listed there:** every metadata client (MusicBrainz, Discogs, Deezer, Spotify, AcoustID, cover art, lyrics, Last.fm, extra token-based providers) plus outside indexes like the Beets library sync. Each one is enabled or disabled, ordered by priority, and configured (tokens, test button) from this page, the same way the Download clients list works.
+- **Outside index switch:** the "Outside indexes" connection toggle lives on this page, off by default; the Beets plugin flips it on once installed.
+
+### Cascading metadata providers (no-match fallback)
+
+- **What it solves:** tracks with no MusicBrainz match (about 1,694 in the user's library) get looked up in other providers instead of staying unmatched.
+- **How it asks:** for each unmatched track, Aurral asks each enabled provider "do you know this track?" (artist, album, title, duration; plus the AcoustID fingerprint when available). The **first provider that returns a confident match wins** and fills in the metadata. A confident match means the artist exists at that provider and the track is confirmed in that artist's catalog (album or single), with title/duration within tolerance; a name-only hit is not enough.
+- **Order:** providers are tried one by one in the order set on the Metadata providers page (drag to reorder, toggle each on/off). Optional **parallel mode** asks several at once and still picks the highest-priority confident answer.
+- **Starting candidates:** MusicBrainz, AcoustID, Deezer, Bandcamp. Bandcamp has no official public metadata API, so it needs a scraper-style provider and is the most fragile of the four. Room for **up to 20 providers** in the list.
+- **Record of where it came from:** every match stores which provider supplied it, its confidence, and the provider's own ID, so it can be re-checked later or upgraded to a MusicBrainz match when MusicBrainz adds the artist.
+- **No match anywhere:** the track goes to a review list instead of being guessed.
+- **Rate limits:** each provider keeps its own pacing and backoff (MusicBrainz 1 request/second), and results are cached so the same track isn't asked twice.
+- Builds on the existing provider registry and fallback (`backend/fork/metadata/registry.ts`, `fallback.ts`), extending it from artist search to per-track matching.
+
+## Planned fork plugins (design only, not built)
+
+Account-import plugins that pull a user's own listening data into **that user's** Aurral account (per-user OAuth, not server-wide). Built on Aurral's plugin API (import-list, settings-test and schedule capabilities); anything the API can't do goes in fork code with a listed wiring point. Imports preview first and never delete what's already in Aurral.
+
+### 1. Spotify account import
+
+- **Pulls:** followed artists, liked (saved) songs, the user's own playlists, and listening history.
+- **Listening history limit:** the Web API only returns the most recent ~50 plays, so the plugin polls on a schedule to build history going forward. Full past history comes from Spotify's data export, which upstream already imports (Settings > Listening > Spotify, zip import); the plugin links to that instead of duplicating it.
+- **Access tier (as of Dec 8, 2026):** Spotify's Personal tier (formerly Development Mode) serves at most 5 allowlisted users and the app owner needs Premium. The Business tier requires a registered business and KYB verification. So the public fork uses **bring-your-own Spotify app**: each server owner registers their own Personal-tier client ID and secret in the plugin settings. New Developer Terms take effect Jan 7, 2027 and should be reviewed before release.
+- Shares its client credentials with the Spotify metadata provider where possible, but user tokens stay per user.
+
+### 2. YouTube account import (harder, limited)
+
+- **Pulls:** subscribed channels (mapped to artists where they match, e.g. official artist channels), liked videos (filtered to music), and the user's own playlists via the YouTube Data API.
+- **Not available through the API:** watch history (removed from the API years ago). The fallback is a Google Takeout file import, like upstream's Spotify zip import.
+- **Direct Takeout reading (planned enhancement):** the plugin reads Google Takeout files as-is, with no CSV-to-JSON conversion step (conversion was producing empty watch/listen history and drops context). It understands each Takeout file's structure: playlist CSVs (playlist metadata block plus "Video ID, Playlist Video Creation Timestamp" rows, or the newer single-header form), `subscriptions.csv` (channel ID, URL, title), `music library songs.csv` (video ID, song title, album, artist names), and watch history, which Takeout exports as HTML by default or JSON if chosen, not CSV. It keeps timestamps, video IDs, titles and channel names, handles a byte-order mark, CRLF line endings and quoted commas, previews what it parsed (row counts per file) before importing, and reports any file it couldn't read instead of silently producing nothing. YouTube Music plays in watch history (marked by the "YouTube Music" header) count as listening history; other videos only count if they match a song through the metadata providers.
+- **YouTube Music:** has no official public API; likes and playlists are read through the regular YouTube Data API, and unofficial YouTube Music libraries are out of scope.
+- **Access limits:** a Google Cloud project with OAuth, the `youtube.readonly` scope (needs Google's app verification to go beyond test users), and a 10,000-unit daily quota. Bring-your-own Google project, same as Spotify.
+- Matching videos to real songs is fuzzy (titles like "Official Video", lyric uploads), so matches go through the metadata providers and unmatched items land in a review list.
+
+### 3. Open slot
+
+- Reserved for a future source (e.g. Apple Music, Tidal, Deezer account, SoundCloud). Same contract: per-user import, preview first, matches through metadata providers.
+
+## Core fork requirements
+
+### Runs in its own container
+
+- The fork runs in its **own separate container**, isolated from the official Aurral instance (today the desktop AppImage on the Fedora box). It has its own data folder, its own `aurral.db` and `fork.db`, and its own port, so it can never read or write the official instance's data or settings.
+- Music folders are mounted into the container explicitly; nothing outside those mounts is visible to it.
+
+### Hard-coded temp-folder space gate
+
+- **Built into the fork's code, always on.** Not a plugin and not a setting that can be switched off.
+- **Built (Dec 10, 2026, uncommitted), with defaults.** Settings > Library, below "Library folder", has "Temp download folder" (empty = Aurral's staging folder `<data dir>/_staging`), "Temp download folder limit (GB)" (default 50, clamped 1-100,000), "Keep free on this drive (GB)" (default 5, clamped 1-10,000) and "Keep free on this drive (%)" (default 5, clamped 1-50). The free-space floor is max(GB, % of the volume). This replaces the earlier "no built-in default" idea: the gate always has numbers, so it never waits for setup. Stored in `fork.db` (`fork_settings`, key `spaceGate`).
+- **Can't be turned off.** The settings parser keeps only the four fields above and clamps them; `enabled: false`, 0, negative, infinite or text values fall back to defaults or bounds. No env var and no route disables it (there is no disable endpoint). If the check itself fails or the volume can't be read, the gate holds downloads.
+- **Where it acts:** before the worker starts the next queued job; before a source starts fetching (download phase, all sources including plugins, which run through the same pipeline); before a finished download is moved into the Library. In-flight transfers are never killed.
+- **Moves:** a finished file inside the temp folder that moves to a Library on another drive is let through even while the gate is tripped, because that move frees the temp folder. It is held (re-queued after 30 s) when the source is outside the temp folder or the Library is on the same volume.
+- **Visible:** a readable message naming the folder, used size vs limit, and free space vs floor, logged on each change between OK and holding (`downloads` log category), shown as a banner on the Downloads queue (Activity) and in the Library settings group. Status API: `GET /api/fork/space-gate` (signed-in users).
+- Code: `backend/fork/spaceGate/` (`settings.ts`, `measure.ts`, `gate.ts`); UI `frontend/src/fork/SpaceGate.tsx`. Tests: `.tests/fork/fork-space-gate.test.ts`, `.tests/fork/fork-routes.test.ts`.
+- **Why:** Aurral sits on one drive and downloads to that drive, then moves finished files to a different drive. If downloads outrun the moves, the temp folder fills the main drive.
+- **What it watches:** the total size of the temporary download folder, plus free space on the drive it lives on.
+- **What it does:** before any new download starts, and while downloads run, the gate checks the folder size. When the folder reaches the configured maximum, new downloads are **paused/blocked** (queued, not failed) until the move-to-other-drive step frees space. In-progress downloads that would push past the limit are held. It also blocks when the drive's free space drops below a floor, even if the folder is under its limit.
+- **Order of operations:** the gate runs first, before downloading and before any move to the other drive; a move never starts if the destination drive lacks room for the file (the destination music drive was found full earlier, with 4.6 MB free).
+- **Visible:** the Downloads page and logs show when the gate is holding downloads and why (folder size vs limit, free space).
+- Lives in fork code with a listed wiring point in upstream's download pipeline (the spot where a queued job starts downloading and where finished files are moved).
+
+### Multi-root library (core feature, design only)
+
+Upstream has one Library folder (`downloadFolderPath`). The fork lets you set up **two or more library roots** (separate drives or mount points) and treats them as **one unified library**.
+
+- **Settings:** the Library section lists roots instead of a single "Library folder". Each root has a path, a label, an on/off switch, a "default for new downloads" flag (exactly one root has it), and an optional free-space reserve. The temp-folder space gate sits next to this list.
+- **One library view:** scanning, indexing, search, artist and album pages, file availability, and Plex/Lidarr path mapping cover every root. Each file records which root it lives on plus its path relative to that root, so a drive that mounts somewhere new only needs its root path changed, not a rescan. This also prevents a repeat of the 7,694 stale `/run/media` songs.
+- **Nested or overlapping roots:** the user's setup has `/mnt/music/BigD` inside `/mnt/music`. The fork detects when one root sits inside another and tells the scan to skip the inner folder when scanning the outer root, so no file is indexed twice. Both setups have to work:
+  - A single root `/mnt/music` (Big D comes along as a subfolder).
+  - Two explicit roots, `/mnt/music` and `/mnt/music/BigD`.
+- **Moving and consolidating between roots** (cleanup operations):
+  - Move a single file, an album or a whole artist to another root, to balance free space (for example, `/mnt/music` is 100% full while Big D has 731 GB free) or to organize by artist or album.
+  - Optional rules, such as "keep each artist on one root" or "move off any root above X% full", run with the nightly cleanup and preview the moves first.
+  - Moves between drives can't be a simple rename. Each move copies the file, checks it (size plus hash), updates the database, and only then deletes the source. If anything fails, the original stays and the database is unchanged. Moves within one drive use rename.
+  - Free space on the destination is checked first, with the same rule as the space gate. Moves run one job at a time and get logged.
+  - Beets moves and renames go through the same path-update logic, so the library never gets copies.
+- **Downloads** land on the default root, or on the root that already holds that artist if the "keep artist together" rule is on, and only if that root has room.
+- **Upstream impact:** a single library path is assumed in many places, including library scan, file commit (`commitDownloadedFile`), storage health and path mapping. The fork wraps these in a fork-owned "library roots" module stored in `fork.db`, keeping upstream edits as small as possible for rebases.
+- **Container:** with today's single `/mnt/music:/mnt/music` mount, both roots are visible in the container as is. Additional drives get one mount each.
+
+## Deployment roadmap (decided Dec 9, 2026; nothing started)
+
+**Phase 1: test container.** The existing Docker Aurral container in `~/Docker/Music-Stack` (container `aurral`, port 3001, currently stopped) gets repurposed as the fork's test container. It's a safe target: it has no library (0 albums), no users, and never finished first-run setup. Repurposing it will need (none of this is done yet):
+
+- Point it at the fork's image instead of `ghcr.io/lklynet/aurral:latest`.
+- Give it fresh data folders. The old `./config` stays as a backup and isn't reused.
+- Add the music mount it never had: `/mnt/music:/music:z`. The `:z` is for SELinux; BigD shows up as `/music/BigD`.
+- Point downloads and temp folders at the fork's own paths, which the temp-folder space gate will cover.
+- Finish first-run setup.
+- Test against a copy of the library or a small test folder first. Never let it write to the desktop app's library database.
+
+**Phase 2: live backend stays put.** The desktop Aurral app (the AppImage, built-in server on 127.0.0.1:2875, `~/.config/Aurral/server/aurral.db`) stays untouched as the live backend. It holds the real library: 8,539 albums, 439 artists and about 61,600 tracks. No settings, data or files change while the fork is under test.
+
+**Phase 3: role swap, once the fork is proven.** When the fork works in the test container:
+
+- The fork container becomes production.
+- The library moves over, either by migrating from a copy of the desktop app's database or by a full rescan of `/music/BigD`. Which one gets decided at swap time.
+- The desktop app is retired: turn off "Run Aurral on this computer" and remove its login autostart. Its data stays in place as a rollback copy until the fork has run cleanly for a while.
+
+**Swap checklist (to be filled in before Phase 3):** define what "proven working" means, take backups of both databases, check that the album and track counts match, and write down a rollback plan.
+
+## Open questions
+
+- ~~How the fork runs~~ Decided Dec 9, 2026: its own separate container (see Core fork requirements).
+- ~~Default size limit~~ Decided Dec 9, 2026: no hardcoded default; the user sets the limit and free-space floor in the settings UI.
+- Which email service sends account-removal notices?
+- Plexamp requests: small request page, or a special "Requests" playlist?
+- Clean-version purge: delete right after verify, or archive for N days first?
+- Extra providers beyond the core set for the first build (so tokens can be lined up).
+
+## Next steps
+
+Done Dec 9, 2026 (uncommitted): credential encryption (`fork/db/providerSettings.ts`,
+AES-256-GCM, write-only secrets); Metadata providers page with drag reorder, toggles,
+credentials, Beets connection (executable / container exec wrapper / mount-only), path
+mappings, schedule, version type; `beets:*` providers including installed-but-not-enabled;
+outside index + Beets library sync; ID correction; path fix tool; Beets jobs
+(`runBeetsJob`: 0600 overlay, query or `--pretend` dry-run preview, approval of that
+preview, allowlisted runner, 0600 run log with masked secrets); the 7 core HTTP providers
+(Discogs, Spotify, Deezer, AcoustID, Last.fm, cover art, LRCLIB) plus MusicBrainz;
+catalog fallback with a fork.db cache (`GET /api/fork/catalog`); clean-version
+stripping. Tests: `.tests/fork/`.
+
+1. Install workspace deps on the Fedora box (`pnpm install`, needs approval) and run `pnpm run check` + `pnpm test` there (so far run on a box copy).
+2. Upstream wiring for artist search/pages to call `resolveArtistCatalog` and accept fork-local artist IDs (the API exists; no upstream page calls it yet).
+3. Per-track provider cascade for unmatched tracks (registry + `lookupTrack` exist; the cascade runner and review list are not built), which would also fill `fork_tracks` explicit flags for clean detection.
+4. Use version type in download/release selection; per-artist/genre version type UI.
+5. Run the path fix on a copy of the live database first, then live, when the user says so.

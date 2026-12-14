@@ -1,4 +1,5 @@
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
+import { UUID_REGEX } from "../../lib/uuid.ts";
 import { hasPermission } from "./auth.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import createCache from "./apiClients/simpleCache.ts";
@@ -149,7 +150,8 @@ function toArtist(item: ProviderArtist): ArtistSearchResult {
     image: selectBestArtistImage(item.images)?.url || null,
     disambiguation: item.disambiguation || null,
     inLibrary: false,
-    hasMbid: Boolean(item.id),
+    // Provider-only fork artists use fork-local IDs, not MusicBrainz MBIDs.
+    hasMbid: UUID_REGEX.test(item.id),
   };
 }
 

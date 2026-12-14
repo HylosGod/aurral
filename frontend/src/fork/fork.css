@@ -1,0 +1,106 @@
+/* Fork settings UI (frontend/src/fork). Tokens only, like the rest of Aurral. */
+
+.settings-card > .fork-provider {
+  display: flex;
+  align-items: flex-start;
+  padding: 0 0 0 0.5rem;
+}
+
+.fork-provider.is-dragging {
+  position: relative;
+  z-index: var(--aurral-z-raised);
+  background: var(--aurral-surface-hover);
+  box-shadow: var(--aurral-shadow-popover);
+}
+
+.fork-provider__grip {
+  margin-top: 1rem;
+  color: var(--aurral-text-subtle);
+  cursor: grab;
+  touch-action: none;
+}
+
+.fork-provider__grip:active {
+  cursor: grabbing;
+}
+
+.fork-provider__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.fork-badge {
+  display: inline-flex;
+  margin-left: 0.5rem;
+  border-radius: var(--aurral-radius-round);
+  background: color-mix(in srgb, var(--aurral-text) 6%, transparent);
+  padding: 0.125rem 0.5rem;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  font-weight: 500;
+}
+
+.fork-badge--high {
+  color: var(--aurral-success);
+}
+
+.fork-badge--medium,
+.fork-badge--low {
+  color: var(--aurral-warning);
+}
+
+.fork-mapping {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.fork-mapping > .input {
+  flex: 1;
+  min-width: 10rem;
+}
+
+.fork-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  max-height: 22rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.fork-lines--checks label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.fork-lines__detail {
+  display: block;
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-xs);
+}
+
+.fork-pre {
+  max-height: 20rem;
+  overflow: auto;
+  margin: 0;
+  border: 1px solid var(--aurral-border);
+  border-radius: var(--aurral-radius-sm);
+  padding: 0.75rem;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  white-space: pre-wrap;
+}
+
+.fork-space-gate.is-blocked {
+  color: var(--aurral-warning, var(--aurral-text));
+}

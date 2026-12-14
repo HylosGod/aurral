@@ -41,6 +41,7 @@ export type DownloadTrackFields = {
   albumTrackTitles?: string[] | null;
   artistAliases?: string[] | null;
   manualReplacementSearch?: boolean;
+  requireExplicit?: boolean;
 };
 
 const aurralIdentitySchema = v.object({
@@ -283,6 +284,7 @@ export function buildResolvedJobTrack(
         ? job.artistAliases
         : normalizeStringList(track.artistAliases),
     manualReplacementSearch: job.manualReplacementSearch === true,
+    requireExplicit: job.requireExplicit === true,
   };
 }
 

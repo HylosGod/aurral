@@ -181,6 +181,16 @@ export function detectNoise(value: string | null | undefined) {
   return NOISE_PATTERNS.filter((entry) => entry.pattern.test(text)).map((entry) => entry.value);
 }
 
+// A clean/edited marker is only a version when it sits in a version group
+// ("Song (Clean)", "Song - Clean Version"). The song's own name may be "Clean",
+// so this ignores the first group.
+export function hasCleanVersionMarker(value: string | null | undefined) {
+  const groups = String(value || "")
+    .split(/[()[\]{}]|\s[-–—]+\s/u)
+    .map(normalizeVariantText);
+  return groups.slice(1).some((group) => /\b(?:clean|edited|censored)\b/.test(group));
+}
+
 // Variants where ANY difference between the requested and offered version is
 // a hard contradiction (mirrors the Soulseek matcher's hardMismatch set, so
 // the shared layer never loosens existing behavior).

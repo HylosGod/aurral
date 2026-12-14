@@ -11,6 +11,7 @@ import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { logger } from "../../../services/logger.ts";
 import { requestLibraryTrack } from "../../../services/libraryTrackRequests.ts";
 import { resolveAurralOwnedTrackJob } from "../../../services/libraryTrackResearchService.ts";
+import { planCleanReplacement } from "../../../services/libraryCleanReplacementService.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
 import {
@@ -202,6 +203,53 @@ export default new Hono<AppEnv>()
         return c.json({ error: "A search for this track is already running" }, 409);
       }
       return c.json({ id: job.id, trackName: job.trackName, artistName: job.artistName }, 200);
+    },
+  )
+  .post(
+    "/downloads/tracks/:trackId/clean-replacement",
+    requireAuth,
+    requirePermission("addAlbum"),
+    validate("json", researchInput),
+    async (c) => {
+      const { albumId } = c.req.valid("json");
+      if (!isAnyDownloadSourceConfigured()) {
+        const message = getDownloadSourceNotConfiguredMessage();
+        return c.json({ error: message, message }, 400);
+      }
+      const plan = planCleanReplacement({ trackId: c.req.param("trackId"), albumId });
+      if (!plan.ok) {
+        return plan.reason === "notOwned"
+          ? c.json({ error: "Track is not an available Aurral-managed library track" }, 404)
+          : c.json({ error: "A search for this track is already running" }, 409);
+      }
+      try {
+        const result = await playlistOperationQueue.enqueuePayload(
+          {
+            kind: "library-track-clean-replace",
+            label: `library-track-clean-replace:${plan.job.id}`,
+            trackId: c.req.param("trackId"),
+            albumId: albumId ?? null,
+          },
+          { dedupeKey: `library-track-clean-replace:${plan.job.id}` },
+        );
+        return c.json(
+          {
+            success: true,
+            queued: true,
+            operationId: result.operationId,
+            deniedSource: plan.origin?.source ?? null,
+            sameProvider: Boolean(plan.origin),
+          },
+          202,
+        );
+      } catch (error) {
+        logger.error(
+          "library",
+          "Failed to queue a clean replacement search",
+          asAppError(error)?.message,
+        );
+        return c.json({ error: "Failed to queue a clean replacement search" }, 500);
+      }
     },
   )
   .post(

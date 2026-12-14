@@ -61,6 +61,8 @@ import {
   VARIOUS_ARTISTS_MBID,
   isVariousArtistsCredit,
 } from "../../lib/artistCredit.ts";
+// Fork wiring point (import): see docs/FORK.md.
+import { forkScanExclusion, forkScanMetadata } from "../fork/outsideIndex/scanHooks.ts";
 
 type ScannedMetadata = {
   common?: Partial<ICommonTagsResult>;
@@ -1070,7 +1072,8 @@ function resolveScanRootSetup(options: Partial<ScanOptions>) {
   return {
     source,
     resolvedRoot,
-    isExcluded: options.isExcluded ?? (() => false),
+    // Fork wiring point: skip the clean-version quarantine and (opt-in) Beets folders.
+    isExcluded: forkScanExclusion(options.isExcluded ?? (() => false)),
     legacyKeyed,
     syncSearch,
     effectiveSyncSearch,
@@ -1348,6 +1351,8 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
                       duration: true,
                     })
                     .catch(() => metadata);
+                // Fork wiring point: keep IDs an applied Beets ID correction gave this file.
+                metadata = forkScanMetadata(metadata, filePath);
                 const enrichment =
                   typeof setup.metadataEnricher === "function"
                     ? await setup.metadataEnricher(metadata, filePath)

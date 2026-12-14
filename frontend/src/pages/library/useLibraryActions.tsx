@@ -60,6 +60,7 @@ import {
   downloadTrackToLibrary,
   getLibraryTrackReplacementJob,
   invalidateLibraryViews,
+  markLibraryTrackClean,
   refreshLibraryAlbumTags,
   refreshLibraryArtistTags,
   reSearchLibraryTrack,
@@ -956,6 +957,36 @@ export function useLibraryActions({
     [canAddTracks, isPreviewLibrary, showError, showSuccess],
   );
 
+  const handleMarkLibraryTrackClean = useCallback(
+    async (track: LibraryPageTrack, album: LibraryAlbum) => {
+      if (!track.id || !album.id || isPreviewLibrary || !canAddTracks) return;
+      const key = `${track.id}:${album.id}`;
+      setTrackResearchStates((current) => ({ ...current, [key]: true }));
+      try {
+        const result: unknown = await markLibraryTrackClean(track.id, { albumId: album.id });
+        const sameProvider =
+          typeof result === "object" &&
+          result !== null &&
+          Reflect.get(result, "sameProvider") === true;
+        showSuccess(
+          sameProvider
+            ? `Blocked that copy and queued an explicit search on the same source for ${
+                track.title || "track"
+              }`
+            : `Queued an explicit replacement search for ${track.title || "track"}`,
+        );
+      } catch (requestError) {
+        showError(getApiErrorMessage(requestError, "Failed to queue a clean replacement search"));
+      } finally {
+        setTrackResearchStates((current) => {
+          const { [key]: _, ...rest } = current;
+          return rest;
+        });
+      }
+    },
+    [canAddTracks, isPreviewLibrary, showError, showSuccess],
+  );
+
   const handleReSearchLibraryAlbum = async (album: LibraryAlbum) => {
     if (isPreviewLibrary || !canAddTracks) return;
     setAlbumResearchStates((current) => ({ ...current, [album.id]: true }));
@@ -1750,6 +1781,13 @@ export function useLibraryActions({
           onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
         },
         {
+          id: "research-clean",
+          label: "Mark clean & replace",
+          icon: ScanSearch,
+          disabled: researchDisabled,
+          onSelect: () => handleMarkLibraryTrackClean(track, researchAlbum),
+        },
+        {
           id: "research-manual",
           label: "Find a file manually",
           icon: Search,
@@ -1765,6 +1803,13 @@ export function useLibraryActions({
         icon: RefreshCw,
         disabled: researchDisabled,
         onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
+      },
+      {
+        id: "research-clean",
+        label: "Mark clean & replace",
+        icon: ScanSearch,
+        disabled: researchDisabled,
+        onSelect: () => handleMarkLibraryTrackClean(track, researchAlbum),
       },
     ];
   };

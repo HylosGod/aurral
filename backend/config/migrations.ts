@@ -1390,6 +1390,21 @@ const storeLibraryScanReads: Migration = (db) =>
     );
   `);
 
+// A clean replacement keeps its restrictions on the job: only explicit copies,
+// and (when the old file's origin is known) only the same provider. They must
+// survive restarts and retries, so they live in the database, not the payload.
+const storeCleanReplacementRestrictions: Migration = (db) => {
+  const hasColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
+  );
+  if (!hasColumn.get("require_explicit")) {
+    db.exec("ALTER TABLE download_jobs ADD COLUMN require_explicit INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!hasColumn.get("replacement_source")) {
+    db.exec("ALTER TABLE download_jobs ADD COLUMN replacement_source TEXT");
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1449,6 +1464,7 @@ export const migrations: Migration[] = [
   addJobClaimGeneration,
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
+  storeCleanReplacementRestrictions,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

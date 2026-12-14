@@ -30,6 +30,7 @@ type TrackContext = {
   albumTrackCount?: unknown;
   albumTrackTitles?: unknown;
   secondaryTypes?: unknown;
+  requireExplicit?: unknown;
 };
 
 function cleanTextList(value: unknown) {
@@ -83,6 +84,7 @@ export function buildTrackRequest(context: TrackContext = {}) {
     albumTrackCount: cleanPositiveInt(context.albumTrackCount),
     albumTrackTitles: cleanTextList(context.albumTrackTitles),
     secondaryTypes: cleanTextList(context.secondaryTypes),
+    requireExplicit: context.requireExplicit === true,
   };
 }
 

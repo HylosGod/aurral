@@ -321,7 +321,9 @@ export function createAurral3Schema(db: Database.Database) {
     held_for_review TEXT,
     album_grab_failures INTEGER NOT NULL DEFAULT 0,
     request_group_id TEXT,
-    reused_library_file INTEGER NOT NULL DEFAULT 0
+    reused_library_file INTEGER NOT NULL DEFAULT 0,
+    require_explicit INTEGER NOT NULL DEFAULT 0,
+    replacement_source TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_download_jobs_request_group ON download_jobs(request_group_id);
@@ -786,6 +788,8 @@ export function createAurral3Schema(db: Database.Database) {
 `);
 
   tryAddColumn("ALTER TABLE download_jobs ADD COLUMN started_by_playlist TEXT");
+  tryAddColumn("ALTER TABLE download_jobs ADD COLUMN require_explicit INTEGER NOT NULL DEFAULT 0");
+  tryAddColumn("ALTER TABLE download_jobs ADD COLUMN replacement_source TEXT");
 
   db.transaction(() => {
     const columns = db

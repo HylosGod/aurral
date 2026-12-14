@@ -35,6 +35,9 @@ import { WORKER_GROUP } from "../jobs/groups.ts";
 import { withLock } from "../jobs/queue.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
+// Fork wiring point (import): temp-folder space gate.
+import { spaceGateHoldsNewDownloads } from "../../fork/spaceGate/gate.ts";
+const SPACE_GATE_RECHECK_MS = 30_000;
 import {
   getDownloadOwnerStatus,
   isDownloadOwnerProcess,
@@ -548,6 +551,11 @@ export class DownloadWorker {
       const { concurrency, paused } = this.getWorkerSettings();
       if (paused) {
         this._maybeStopWhenIdle();
+        return;
+      }
+      // Fork wiring point (docs/FORK.md): temp-folder space gate holds new downloads.
+      if (spaceGateHoldsNewDownloads()) {
+        this._scheduleProcessIn(SPACE_GATE_RECHECK_MS);
         return;
       }
       while (this.activeCount < concurrency) {

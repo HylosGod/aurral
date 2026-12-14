@@ -730,6 +730,19 @@ export const reSearchLibraryTrack = (
     ),
   );
 
+export const markLibraryTrackClean = (
+  trackId: string | number,
+  { albumId }: { albumId?: string | number } = {},
+) =>
+  refreshActiveDownloadsAfter(
+    parseResponse(
+      libraryDownloadsClient.downloads.tracks[":trackId"]["clean-replacement"].$post({
+        param: { trackId: encodeURIComponent(trackId) },
+        json: { albumId },
+      }),
+    ),
+  );
+
 const fetchDownloadStatus = (ids: string[], signal: AbortSignal | undefined) =>
   parseResponse(
     libraryDownloadsClient.downloads.status.$get(

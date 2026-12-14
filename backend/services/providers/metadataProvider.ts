@@ -64,6 +64,14 @@ import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../searchText.t
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { isServingRequest } from "../requestContext.ts";
+// Fork wiring point (docs/FORK.md): provider-only catalogue hits from fork.db.
+import {
+  albumMergeKey,
+  appendMissing,
+  artistMergeKey,
+  forkAlbumSearchItems,
+  forkArtistSearchItems,
+} from "../../fork/search/catalogMerge.ts";
 
 type CachedMetadata<T> = { value: T; freshUntil: number; staleUntil: number };
 
@@ -1583,7 +1591,14 @@ export async function searchUnifiedCatalog(
     service: "Metadata",
     endpoint: "/v1/search",
   }).map(toNormalizedSearchLabel);
-  return { artists, albums, tracks, labels };
+  // Fork: merge provider-only artists/albums cached in fork.db. Both search
+  // endpoints (/api/search and /api/search/unified) read through here.
+  return {
+    artists: appendMissing(artists, forkArtistSearchItems(query, limit), artistMergeKey),
+    albums: appendMissing(albums, forkAlbumSearchItems(query, limit), albumMergeKey),
+    tracks,
+    labels,
+  };
 }
 
 export async function searchArtists(
@@ -1611,6 +1626,8 @@ export async function searchArtists(
     signal?.throwIfAborted();
     if (throwOnFailure) throw error;
   }
+  // Fork: a provider-only artist (no MusicBrainz entry) still has to be found.
+  items = appendMissing(items, forkArtistSearchItems(query), artistMergeKey);
   return {
     query,
     count: items.length,
@@ -1790,12 +1807,18 @@ export async function searchAlbums(
     artistName,
     options.sort ?? "relevance",
   );
+  // Fork: albums on artists MusicBrainz (or the metadata backend) never returns.
+  const combined = appendMissing(
+    filtered,
+    applyReleaseTypeFilter(forkAlbumSearchItems(query), options.releaseTypes ?? []),
+    albumMergeKey,
+  );
 
   return {
     query,
-    count: filtered.length,
+    count: combined.length,
     offset,
-    items: filtered.slice(offset, offset + limit),
+    items: combined.slice(offset, offset + limit),
   };
 }
 

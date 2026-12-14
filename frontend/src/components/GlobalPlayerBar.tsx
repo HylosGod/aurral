@@ -31,6 +31,7 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  ScanSearch,
   Share,
   Shuffle,
   SkipBack,
@@ -65,6 +66,8 @@ import PreviewChip from "./PreviewChip";
 import { DotLoader } from "./DotLoader";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
+import { markLibraryTrackClean } from "../utils/api/endpoints/library.ts";
+import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { trackDownloadActionLabel } from "../utils/trackDownloadLabel.ts";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
 import { radioSeedFor } from "../utils/audioQueue";
@@ -1501,10 +1504,13 @@ function buildPlayerMenuItems({
   meta,
   canAddToLibrary,
   canAddToPlaylist,
+  canCleanReplace,
+  cleanReplaceBusy,
   savingKeys,
   onStartRadio,
   onShareTrack,
   onAddToLibrary,
+  onCleanReplace,
   onViewInfo,
   loungeActive,
   onLoungeAction,
@@ -1513,10 +1519,13 @@ function buildPlayerMenuItems({
   meta: ReturnType<typeof buildTrackMeta>;
   canAddToLibrary: boolean;
   canAddToPlaylist: boolean;
+  canCleanReplace: boolean;
+  cleanReplaceBusy: boolean;
   savingKeys: ReadonlySet<string>;
   onStartRadio: () => void;
   onShareTrack: () => void;
   onAddToLibrary: () => void;
+  onCleanReplace: () => void;
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
@@ -1555,6 +1564,16 @@ function buildPlayerMenuItems({
             onSelect: onAddToLibrary,
           }
         : null,
+      canCleanReplace
+        ? {
+            id: "clean-replace",
+            label: "Mark clean & replace",
+            description: "Block this copy and search the same source for an explicit version",
+            icon: ScanSearch,
+            disabled: cleanReplaceBusy,
+            onSelect: onCleanReplace,
+          }
+        : null,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
       !currentTrack.isPreview
         ? {
@@ -1566,6 +1585,50 @@ function buildPlayerMenuItems({
         : null,
     ],
   );
+}
+
+type CleanReplaceAction = {
+  allowed: boolean;
+  busy: boolean;
+  run: () => void;
+};
+
+// A player track that is also a library track can be marked clean from the
+// three-dot menu. The old file stays until an explicit replacement lands.
+function useCleanReplaceAction(currentTrack: QueueTrack | null): CleanReplaceAction {
+  const { addToast } = useToast();
+  const { hasPermission } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const trackId = currentTrack?.libraryTrackId ?? null;
+  const albumId = currentTrack?.libraryAlbumId ?? null;
+  const allowed = trackId != null && albumId != null && hasPermission("addAlbum");
+  const run = () => {
+    if (!allowed || busy) return;
+    setBusy(true);
+    void markLibraryTrackClean(trackId, { albumId })
+      .then((result: unknown) => {
+        const sameProvider =
+          typeof result === "object" &&
+          result !== null &&
+          Reflect.get(result, "sameProvider") === true;
+        addToast(
+          {
+            message: sameProvider
+              ? "Blocked that copy and queued an explicit search on the same source"
+              : "Queued an explicit replacement search",
+          },
+          "success",
+        );
+      })
+      .catch((error) => {
+        addToast(
+          { message: getApiErrorMessage(error, "Failed to queue a clean replacement search") },
+          "error",
+        );
+      })
+      .finally(() => setBusy(false));
+  };
+  return { allowed, busy, run };
 }
 
 function resolveNowPlayingTitle(
@@ -1602,6 +1665,11 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const location = useLocation();
   const [trackInfo, setTrackInfo] = useState<PlayerInfoState>(null);
   const [stageOpen, setStageOpen] = useState(false);
+  const {
+    allowed: canCleanReplace,
+    busy: cleanReplaceBusy,
+    run: handleCleanReplace,
+  } = useCleanReplaceAction(currentTrack);
   const sheet = usePlayerSheetState(isActive || Boolean(lounge), location.pathname);
   const artTint = useCollectionTint(currentTrack?.artwork);
 
@@ -1711,10 +1779,13 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     meta,
     canAddToLibrary,
     canAddToPlaylist: hasPermission("accessPlaylists"),
+    canCleanReplace,
+    cleanReplaceBusy,
     savingKeys,
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
     onAddToLibrary: () => addTrackToLibrary(meta.savePayload, meta.savePayload.id),
+    onCleanReplace: handleCleanReplace,
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
