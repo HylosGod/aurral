@@ -15,6 +15,7 @@
 import path from "node:path";
 
 export type BeetsJobKind =
+  | "maintenance"
   | "import"
   | "move"
   | "mbsync"
@@ -28,6 +29,20 @@ export type BeetsJobKind =
   | "zero"
   | "fingerprint";
 
+/**
+ * The safe, ordered chain that "Full clean-up" runs with one approval. Steps
+ * whose plugin is not available are skipped (and listed in the preview).
+ * `move` is appended only when the job sets `includeMove`.
+ */
+export const MAINTENANCE_STEPS: readonly BeetsJobKind[] = [
+  "mbsync",
+  "fetchart",
+  "embedart",
+  "lyrics",
+  "lastgenre",
+  "replaygain",
+];
+
 export type BeetsJob = {
   kind: BeetsJobKind;
   dryRun: boolean;
@@ -35,6 +50,8 @@ export type BeetsJob = {
   query?: string[];
   /** import only: absolute folders/files to import. */
   paths?: string[];
+  /** maintenance only: also run the destructive move/rename step last. */
+  includeMove?: boolean;
 };
 
 type JobSpec = {
@@ -72,11 +89,20 @@ const job = (
 });
 
 export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
+  maintenance: job({
+    // Not a real `beet` subcommand: the runner expands it into the sequence
+    // below and runs each step through the normal allowlist.
+    command: "maintenance",
+    label: "Full clean-up (tag, art, extras, organize)",
+    description:
+      "One approval runs the safe chain in order: re-tag from MusicBrainz → fetch cover art → embed art → lyrics → genres → volume tags, then optionally move/rename files. Anything your Beets cannot run is skipped and listed in the preview. Use this when you just want an album or artist fixed end to end.",
+    writesFiles: true,
+  }),
   import: job({
     command: "import",
-    label: "Import",
+    label: "Import new folders",
     description:
-      "Tag (and, per your Beets config, copy/move) new folders. Quiet mode: uncertain matches are skipped.",
+      "Tag folders that are not in the library yet. Quiet mode skips anything it is unsure about, so a wrong match is never applied silently. Use this after adding new downloads.",
     pretend: "--pretend",
     runFlags: ["--quiet"],
     takesPaths: true,
@@ -84,15 +110,16 @@ export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
   mbsync: job({
     command: "mbsync",
     plugin: "mbsync",
-    label: "MusicBrainz sync",
-    description: "Refresh already-matched items from MusicBrainz.",
+    label: "Re-tag from MusicBrainz",
+    description:
+      "Re-fetch titles, artist, year, label and track numbers for albums Beets already matched to MusicBrainz. This is the “fix the tagging” job. Albums with no MusicBrainz match are left alone.",
     pretend: "--pretend",
   }),
   move: job({
     command: "move",
-    label: "Move / consolidate albums",
+    label: "Move / organize files",
     description:
-      "Move and rename album folders to match your Beets path format. Dry run lists every move before anything touches disk.",
+      "Rename and move album folders so they match your Beets path format and agree with the tags. The preview lists every planned move; nothing touches disk until you approve. This is destructive but reversible only by moving files back.",
     albums: true,
     pretend: "--pretend",
     runFlags: ["-a"],
@@ -100,8 +127,9 @@ export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
   fetchart: job({
     command: "fetchart",
     plugin: "fetchart",
-    label: "Fetch album art",
-    description: "Fetch cover art for albums that have none.",
+    label: "Fetch cover art",
+    description:
+      "Download one cover image for each album that has none. Only albums with no art file are touched.",
     albums: true,
     previewTerms: ["artpath::^$"],
     writesFiles: true,
@@ -109,8 +137,9 @@ export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
   embedart: job({
     command: "embedart",
     plugin: "embedart",
-    label: "Embed album art",
-    description: "Embed each album's cover file into its tracks.",
+    label: "Embed cover art",
+    description:
+      "Write the album's cover image into every track's tags, so players show art even when there is no folder image. Albums without a cover file are skipped.",
     albums: true,
     runFlags: ["--yes"],
     previewTerms: ["artpath::."],
@@ -119,47 +148,53 @@ export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
     command: "lyrics",
     plugin: "lyrics",
     label: "Fetch lyrics",
-    description: "Fetch lyrics for tracks that have none.",
+    description: "Download lyrics for tracks that do not have any yet.",
     previewTerms: ["lyrics::^$"],
   }),
   lastgenre: job({
     command: "lastgenre",
     plugin: "lastgenre",
-    label: "Last.fm genres",
-    description: "Fill genres from Last.fm tags.",
+    label: "Fill genres (Last.fm)",
+    description:
+      "Fill the genre field from Last.fm tags. Which tags are used is set by your Beets lastgenre config.",
     albums: true,
   }),
   replaygain: job({
     command: "replaygain",
     plugin: "replaygain",
-    label: "ReplayGain",
-    description: "Analyse loudness for tracks that have no ReplayGain yet.",
+    label: "Add volume (ReplayGain) tags",
+    description:
+      "Measure each track's loudness and store ReplayGain tags so players can even out volume. Tracks that already have ReplayGain are skipped.",
     previewTerms: ["replaygain_track_gain::^$"],
   }),
   scrub: job({
     command: "scrub",
     plugin: "scrub",
-    label: "Scrub tags",
-    description: "Remove extraneous tags, then rewrite Beets' own.",
+    label: "Remove junk tags",
+    description:
+      "Delete non-standard/extra tags from files, then rewrite Beets' own tags. Use it on messy files; it does not change your metadata values.",
   }),
   ftintitle: job({
     command: "ftintitle",
     plugin: "ftintitle",
-    label: "Feat. into title",
-    description: "Move featured artists from the artist field into the title.",
+    label: "Move “feat.” into title",
+    description:
+      "Move featured artists out of the artist field and into the title, e.g. “Song (feat. Guest)”. Artists already written that way are skipped.",
     previewTerms: ["artist::(?i)\\b(feat|ft|featuring)\\b"],
   }),
   zero: job({
     command: "zero",
     plugin: "zero",
-    label: "Zero fields",
-    description: "Blank the fields set in your zero plugin config.",
+    label: "Clear chosen fields",
+    description:
+      "Blank the fields listed in your zero plugin config (often comments or custom tags). Nothing is blanked unless your config names it.",
   }),
   fingerprint: job({
     command: "fingerprint",
     plugin: "chroma",
-    label: "Fingerprint",
-    description: "Store AcoustID fingerprints for tracks that have none.",
+    label: "Audio fingerprints",
+    description:
+      "Create Chroma/AcoustID fingerprints for tracks that lack them, so a track can be identified by its sound instead of its tags.",
     previewTerms: ["acoustid_fingerprint::^$"],
   }),
 };
@@ -194,9 +229,19 @@ function checkPaths(paths: readonly string[]) {
 /** Plugins a job needs, so the UI can disable jobs the local build can't run. */
 export const jobPlugin = (kind: BeetsJobKind) => BEETS_JOBS[kind].plugin;
 
+/** The steps a maintenance job asks for, in run order. */
+export function maintenanceStepKinds(beetsJob: BeetsJob): BeetsJobKind[] {
+  if (beetsJob.kind !== "maintenance") return [beetsJob.kind];
+  const steps = [...MAINTENANCE_STEPS];
+  if (beetsJob.includeMove === true) steps.push("move");
+  return steps;
+}
+
 /** argv for the job (after any user config args): -c <overlay> <command> [flags] [query|paths]. */
 export function buildBeetArgs(overlayPath: string, beetsJob: BeetsJob): string[] {
   const spec = BEETS_JOBS[beetsJob.kind];
+  if (beetsJob.kind === "maintenance")
+    throw new BeetsJobError("Full clean-up runs as a sequence of individual jobs.");
   const query = beetsJob.query ?? [];
   const paths = beetsJob.paths ?? [];
   if (spec.takesPaths && paths.length === 0)
@@ -213,6 +258,8 @@ export function buildBeetArgs(overlayPath: string, beetsJob: BeetsJob): string[]
 /** Read-only preview argv for a job: the pretend run, or a `beet ls` of what it touches. */
 export function previewArgs(overlayPath: string, beetsJob: BeetsJob, format: string) {
   const spec = BEETS_JOBS[beetsJob.kind];
+  if (beetsJob.kind === "maintenance")
+    throw new BeetsJobError("Full clean-up previews each step separately.");
   if (spec.pretend)
     return { readOnly: false, args: buildBeetArgs(overlayPath, { ...beetsJob, dryRun: true }) };
   const query = beetsJob.query ?? [];

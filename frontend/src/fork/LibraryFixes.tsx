@@ -50,7 +50,7 @@ export function IdCorrectionPanel() {
   return (
     <ChangeRunPanel
       title="ID correction"
-      note="Writes the MusicBrainz IDs Beets found into Aurral's library (matched by file path). Conflicts are skipped, never merged. Later scans keep the corrected IDs."
+      note="Copies the MusicBrainz IDs Beets already found into Aurral's library, matched by file path. Aurral needs those IDs to match albums, upgrades and replacements to the right release. Conflicts are skipped, never merged; later scans keep the corrected IDs."
       api={api}
       controls={
         <>

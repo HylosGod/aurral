@@ -14,6 +14,7 @@ import {
   BEETS_JOBS,
   buildBeetsOverlay,
   isBeetsJobKind,
+  maintenanceStepKinds,
   previewArgs,
   redactBeetsConfig,
   runBeetsJob,
@@ -24,6 +25,8 @@ import {
   type BeetsConfig,
   type BeetsDiscovery,
   type BeetsJob,
+  type BeetsJobKind,
+  type BeetLocation,
   type ExecFn,
   type SpawnFn,
 } from "../beets/index.ts";
@@ -66,7 +69,7 @@ export function parseBeetsJob(value: unknown): BeetsJob {
     Array.isArray(entry)
       ? entry.filter((item): item is string => typeof item === "string").slice(0, 200)
       : [];
-  return { kind: value.kind, dryRun: false, query: list(value.query), paths: list(value.paths) };
+  return { kind: value.kind, dryRun: false, query: list(value.query), paths: list(value.paths), includeMove: value.includeMove === true };
 }
 
 /** The overlay for Aurral's Beets runs, from provider settings and the cleanup/enrichment steps. */
@@ -130,7 +133,7 @@ function readLogTail(file: string, lines = 200) {
   }
 }
 
-async function computePreview(
+async function computeStepPreview(
   forkDb: Database.Database,
   job: BeetsJob,
   deps: BeetsJobDeps,
@@ -156,7 +159,7 @@ async function computePreview(
       outputHash: createHash("sha256").update(stdout).digest("hex"),
     };
   }
-  const logPath = logPathFor(deps.dataDir, `preview-${Date.now()}`);
+  const logPath = logPathFor(deps.dataDir, `preview-${job.kind}-${Date.now()}`);
   const result = await runBeetsJob(
     location,
     { ...job, dryRun: true },
@@ -178,6 +181,68 @@ async function computePreview(
     sample: lines.slice(0, 100),
     outputHash: createHash("sha256").update(lines.join("\n")).digest("hex"),
     logPath,
+  };
+}
+
+type StepPreview = Awaited<ReturnType<typeof computeStepPreview>>;
+
+/**
+ * Preview one job. A maintenance job previews every step it will run, in
+ * order, and skips steps whose plugin this Beets does not have.
+ */
+async function computePreview(
+  forkDb: Database.Database,
+  job: BeetsJob,
+  deps: BeetsJobDeps,
+  overlay: { path: string; plugins: string[] },
+): Promise<
+  | StepPreview
+  | {
+      kind: "sequence";
+      count: number;
+      sample: string[];
+      outputHash: string;
+      steps: { kind: BeetsJobKind; mode: StepPreview["kind"]; count: number; sample: string[] }[];
+      skipped: BeetsJobKind[];
+    }
+> {
+  if (job.kind !== "maintenance") return computeStepPreview(forkDb, job, deps, overlay);
+  const steps: {
+    kind: BeetsJobKind;
+    mode: StepPreview["kind"];
+    count: number;
+    sample: string[];
+    outputHash: string;
+  }[] = [];
+  const skipped: BeetsJobKind[] = [];
+  for (const kind of maintenanceStepKinds(job)) {
+    const plugin = BEETS_JOBS[kind].plugin;
+    if (plugin && !overlay.plugins.includes(plugin)) {
+      skipped.push(kind);
+      continue;
+    }
+    const step = await computeStepPreview(forkDb, { ...job, kind }, deps, overlay);
+    steps.push({
+      kind,
+      mode: step.kind,
+      count: step.count,
+      sample: step.sample.slice(0, 10),
+      outputHash: step.outputHash,
+    });
+  }
+  if (steps.length === 0)
+    throw new BeetsJobStateError(
+      "No step of Full clean-up is available in your Beets. Turn on the needed plugins or run a single job.",
+    );
+  return {
+    kind: "sequence",
+    count: steps.reduce((total, step) => total + step.count, 0),
+    sample: steps.flatMap((step) => step.sample.map((line) => `[${step.kind}] ${line}`)),
+    outputHash: createHash("sha256")
+      .update(steps.map((step) => `${step.kind}:${step.outputHash}`).join("\n"))
+      .digest("hex"),
+    steps: steps.map(({ outputHash: _hash, ...rest }) => rest),
+    skipped,
   };
 }
 
@@ -241,6 +306,58 @@ function startRun(forkDb: Database.Database, row: JobRow) {
   }
 }
 
+type MaintenanceRunOptions = {
+  settings: Parameters<typeof runBeetsJob>[2]["settings"];
+  overlayPath: string;
+  overlayPathForBeets: string;
+  logPath: string;
+  plugins: readonly string[];
+  spawnFn?: SpawnFn;
+  env?: NodeJS.ProcessEnv;
+};
+
+/** Run each available maintenance step in order and stop at the first failure. */
+async function runMaintenanceJob(
+  location: BeetLocation,
+  job: BeetsJob,
+  options: MaintenanceRunOptions,
+) {
+  const steps = maintenanceStepKinds(job).filter((kind) => {
+    const plugin = BEETS_JOBS[kind].plugin;
+    return !plugin || options.plugins.includes(plugin);
+  });
+  const results: { kind: BeetsJobKind; status: string; exitCode: number | null }[] = [];
+  let last: { exitCode: number | null; tail: string[] } = { exitCode: 0, tail: [] };
+  for (const kind of steps) {
+    const result = await runBeetsJob(
+      location,
+      { ...job, kind },
+      {
+        settings: options.settings,
+        overlayPath: options.overlayPath,
+        overlayPathForBeets: options.overlayPathForBeets,
+        logPath: options.logPath,
+        spawnFn: options.spawnFn,
+        env: options.env,
+      },
+    );
+    results.push({ kind, status: result.status, exitCode: result.exitCode });
+    last = result;
+    if (result.status !== "ok") break;
+  }
+  const ok = results.length > 0 && results.every((entry) => entry.status === "ok");
+  return {
+    status: ok ? ("ok" as const) : ("failed" as const),
+    exitCode: last.exitCode,
+    logPath: options.logPath,
+    tail: [
+      `steps: ${results.map((entry) => `${entry.kind}=${entry.status}`).join(", ")}`,
+      ...last.tail,
+    ],
+    argv: [] as string[],
+  };
+}
+
 /**
  * Approve and run exactly the previewed job. Refuses when the preview is not
  * the latest state: overlay settings changed, or (query jobs) the set of items
@@ -301,18 +418,19 @@ export async function approveBeetsJob(
     .run(runId, row.id);
   forkDb.prepare("UPDATE fork_beets_runs SET log_path = ? WHERE id = ?").run(logPath, runId);
   const { connector } = readBeetsSource(forkDb).settings;
-  const done = runBeetsJob(
-    location,
-    { ...job, dryRun: false },
-    {
-      settings: connector,
-      overlayPath: file.path,
-      overlayPathForBeets: beetsOverlayPath,
-      logPath,
-      spawnFn: deps.spawnFn,
-      env: deps.env,
-    },
-  )
+  const runOptions = {
+    settings: connector,
+    overlayPath: file.path,
+    overlayPathForBeets: beetsOverlayPath,
+    logPath,
+    spawnFn: deps.spawnFn,
+    env: deps.env,
+  };
+  const started =
+    job.kind === "maintenance"
+      ? runMaintenanceJob(location, job, { ...runOptions, plugins: overlay.plugins ?? [] })
+      : runBeetsJob(location, { ...job, dryRun: false }, runOptions);
+  const done = started
     .catch((error: unknown) => ({
       // Never leave a run "running" (it would block every later job).
       status: "failed" as const,

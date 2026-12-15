@@ -33,15 +33,31 @@ import { settingOf, useForkSettings, useSaveForkSetting } from "./useForkSetting
 const jobsApi = forkClient.beets.jobs;
 const JOBS_KEY = ["fork", "beets", "jobs"] as const;
 const STEP_HELP: Record<string, string> = {
-  replaygain: "Loudness tags",
-  zero: "Blank chosen fields (e.g. comments)",
-  scrub: "Strip extra tags",
-  ftintitle: "Move “feat.” artists into the title",
+  replaygain: "Adds loudness tags so playback volume is even.",
+  zero: "Blanks the fields you name in the zero plugin config.",
+  scrub: "Removes non-standard tags, then rewrites Beets' tags.",
+  ftintitle: "Moves “feat.” artists from artist into the title.",
+  fetchart: "Downloads cover art for albums that lack it.",
+  embedart: "Writes cover art into each track file.",
+  lyrics: "Downloads lyrics for tracks that lack them.",
+  lastgenre: "Fills genres from Last.fm.",
+  chroma: "Identifies tracks by audio fingerprint.",
+};
+
+const JOB_TITLES: Record<string, string> = {
+  maintenance: "Full clean-up",
+  import: "Import new folders",
+  move: "Move / organize files",
+  mbsync: "Re-tag from MusicBrainz",
   fetchart: "Fetch cover art",
   embedart: "Embed cover art",
   lyrics: "Fetch lyrics",
-  lastgenre: "Genres from Last.fm",
-  chroma: "Identify by audio fingerprint",
+  lastgenre: "Fill genres",
+  replaygain: "Volume tags",
+  scrub: "Remove junk tags",
+  ftintitle: "Feat. into title",
+  zero: "Clear chosen fields",
+  fingerprint: "Audio fingerprints",
 };
 
 /** "fields=comments lyrics, auto=yes" -> { fields: "comments lyrics", auto: "yes" } */
@@ -113,16 +129,37 @@ function StepSettings({ stepPlugins }: { stepPlugins: string[] }) {
 function PreviewView({ preview }: { preview: Record<string, unknown> }) {
   const inner = recordOf(preview.preview);
   const sample = stringsOf(inner.sample);
-  const skipped = stringsOf(preview.skippedPlugins);
+  const steps = listOf(inner.steps).map(recordOf);
+  const skipped = [...new Set([...stringsOf(preview.skippedPlugins), ...stringsOf(inner.skipped)])];
+  const sequence = textOf(inner.kind) === "sequence";
   return (
     <>
       <SettingsRow
         label={`Preview #${String(numberOf(preview.jobId))}`}
-        help={`${textOf(inner.kind) === "query" ? "Would touch" : "Dry run printed"} ${String(numberOf(inner.count))} ${textOf(inner.kind) === "query" ? "items" : "lines"}.${preview.writesFiles === true ? " This job writes tags or moves files." : ""}${skipped.length ? ` Not available in your Beets: ${skipped.join(", ")}.` : ""}`}
+        help={
+          sequence
+            ? `Full clean-up: ${String(steps.length)} step${steps.length === 1 ? "" : "s"} would run, in order.${skipped.length ? ` Not available in your Beets: ${skipped.join(", ")}.` : ""}`
+            : `${textOf(inner.kind) === "query" ? "Would touch" : "Dry run printed"} ${String(numberOf(inner.count))} ${textOf(inner.kind) === "query" ? "items" : "lines"}.${preview.writesFiles === true ? " This job writes tags or moves files." : ""}${skipped.length ? ` Not available in your Beets: ${skipped.join(", ")}.` : ""}`
+        }
         tone={preview.writesFiles === true ? "warning" : "default"}
       />
+      {steps.length ? (
+        <SettingsRow stack label="Steps, in run order">
+          <ul className="fork-lines">
+            {steps.map((step) => {
+              const kind = textOf(step.kind);
+              return (
+                <li key={kind}>
+                  <strong>{JOB_TITLES[kind] ?? kind}</strong>
+                  {` — ${String(numberOf(step.count))} ${textOf(step.mode) === "query" ? "items" : "lines"}`}
+                </li>
+              );
+            })}
+          </ul>
+        </SettingsRow>
+      ) : null}
       {sample.length ? (
-        <SettingsRow stack label="Sample">
+        <SettingsRow stack label={sequence ? "Sample (each line starts with its step)" : "Sample"}>
           <ul className="fork-lines">
             {sample.map((line, index) => (
               <li key={String(index)}>{line}</li>
@@ -181,7 +218,7 @@ function RecentRuns({ recent }: { recent: Record<string, unknown>[] }) {
   );
 }
 
-type JobRequest = { kind: string; query: string; paths: string };
+type JobRequest = { kind: string; query: string; paths: string; includeMove?: boolean };
 
 function JobFields({
   jobs,
@@ -209,9 +246,9 @@ function JobFields({
         />
       </SettingsRow>
       <SettingsRow
-        label="Beets query"
+        label="Only these albums/tracks"
         htmlFor="fork-beets-query"
-        help="Optional, e.g. artist:Drake or added:-7d.."
+        help="Optional. Leave empty for the whole library. Examples: artist:Drake, album:“Take Care”, added:-7d.."
       >
         <SettingsCommitInput
           id="fork-beets-query"
@@ -220,6 +257,26 @@ function JobFields({
           onCommit={(query) => onChange({ ...request, query })}
         />
       </SettingsRow>
+      {request.kind === "maintenance" && !request.query.trim() ? (
+        <SettingsNote tone="warning">
+          No filter: Full clean-up would scan the entire library (thousands of albums) and can run
+          for hours. Add an artist or album filter to try it on one album first.
+        </SettingsNote>
+      ) : null}
+      {request.kind === "maintenance" ? (
+        <SettingsRow
+          label="Also move/rename files"
+          htmlFor="fork-beets-move"
+          help="Runs the move step last, so folders agree with the new tags. The preview lists every planned move. Leave this off to change tags, art and extras without touching file locations."
+        >
+          <PillToggle
+            id="fork-beets-move"
+            aria-label="Also move/rename files"
+            checked={request.includeMove === true}
+            onChange={(event) => onChange({ ...request, includeMove: event.target.checked })}
+          />
+        </SettingsRow>
+      ) : null}
       {current?.takesPaths === true ? (
         <SettingsRow
           label="Folders to import"
@@ -245,6 +302,7 @@ const jobJson = (request: JobRequest) => ({
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean),
+  includeMove: request.includeMove === true,
 });
 
 function useJobActions(setMessage: (message: string | null) => void) {
@@ -335,7 +393,7 @@ export function BeetsJobsPanel() {
     queryKey: JOBS_KEY,
     queryFn: ({ signal }) => parseResponse(jobsApi.$get({}, { init: { signal } })),
   });
-  const [request, setRequest] = useState<JobRequest>({ kind: "fetchart", query: "", paths: "" });
+  const [request, setRequest] = useState<JobRequest>({ kind: "maintenance", query: "", paths: "" });
   const [message, setMessage] = useState<string | null>(null);
   const actions = useJobActions(setMessage);
   if (state.isPending) return <DotLoader size="sm" />;
@@ -348,7 +406,7 @@ export function BeetsJobsPanel() {
   return (
     <SettingsGroup
       title="Beets jobs"
-      note="Aurral runs only allowlisted Beets commands, with an overlay config in its own data folder. Every job is previewed first; you approve that exact preview."
+      note="A job changes tags or files, so Aurral always previews it and waits for your approval. Single jobs do one thing. Full clean-up runs the safe chain in order (re-tag, cover art, lyrics, genres, volume tags) and can optionally move/rename files last. Steps your Beets cannot run are skipped and listed."
     >
       {runnable ? null : (
         <SettingsNote tone="warning">
@@ -365,6 +423,8 @@ export function BeetsJobsPanel() {
 }
 
 const JOB_KINDS = [
+  "maintenance",
+  "move",
   "import",
   "mbsync",
   "fetchart",

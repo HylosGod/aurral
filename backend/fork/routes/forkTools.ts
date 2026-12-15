@@ -91,6 +91,7 @@ const jobRequest = v.object({
   kind: v.picklist(BEETS_JOB_KINDS),
   query: v.optional(v.pipe(v.array(v.pipe(v.string(), v.maxLength(500))), v.maxLength(50)), []),
   paths: v.optional(v.pipe(v.array(v.pipe(v.string(), v.maxLength(4096))), v.maxLength(200)), []),
+  includeMove: v.optional(v.boolean(), false),
 });
 
 function forkSettingsView() {

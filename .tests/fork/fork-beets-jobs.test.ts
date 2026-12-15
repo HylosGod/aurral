@@ -153,8 +153,40 @@ test("pretend jobs preview with a dry run; jobs need their plugin and a runnable
   await assert.rejects(previewBeetsJob(fork, { kind: "rm" }, d), /Unknown Beets job/);
 });
 
-test("container mode passes the overlay as a container path, and needs a mapping for it", async () => {
+test("full clean-up previews each available step and runs them in order", async () => {
   const fork = fixtureForkDb();
+  const spawned: string[][] = [];
+  const d = deps({ value: "1\u001fA - LP\u001fOne\n" }, spawned);
+  const preview = await previewBeetsJob(
+    fork,
+    { kind: "maintenance", query: ["artist:A"], includeMove: true },
+    d,
+  );
+  assert.equal(preview.preview.kind, "sequence");
+  assert.deepEqual(
+    preview.preview.steps.map((step) => step.kind),
+    ["fetchart", "lyrics", "move"],
+  );
+  assert.ok(
+    preview.preview.skipped.includes("mbsync") &&
+      preview.preview.skipped.includes("replaygain"),
+  );
+  // A query step previews with `beet ls`; only --pretend steps may spawn here.
+  assert.ok(spawned.every((args) => args.includes("--pretend")));
+
+  const before = spawned.length;
+  const started = await approveBeetsJob(fork, { jobId: preview.jobId, hash: preview.hash }, d);
+  const result = await started.done;
+  assert.equal(result.status, "ok");
+  const ran = spawned
+    .slice(before)
+    .filter((args) => !args.includes("--pretend"))
+    .map((args) => args[2]);
+  assert.deepEqual(ran, ["fetchart", "lyrics", "move"]);
+  assert.match(result.tail.join("\n"), /steps: fetchart=ok, lyrics=ok, move=ok/);
+});
+
+test("container mode passes the overlay as a container path, and needs a mapping for it", async () => {  const fork = fixtureForkDb();
   const spawned: string[][] = [];
   const d = deps({ value: "1\u001fA\u001fT\n" }, spawned);
   const container = {

@@ -99,7 +99,7 @@ function VersionSettings() {
       <SettingsRow
         label="Version type"
         htmlFor="fork-version-type"
-        help="Which version of a song you want. Both = keep both; clean-version stripping then only flags."
+        help="Which copy of a song you keep: the original (explicit), the censored (clean) one, or both. With Both, the scanner below only flags; it never removes anything."
       >
         <Select<VersionType>
           id="fork-version-type"
@@ -109,23 +109,27 @@ function VersionSettings() {
           onChange={(global) => saveVersion.mutate({ ...version, global })}
         />
       </SettingsRow>
-      <SettingsRow label="What apply does" htmlFor="fork-clean-action">
+      <SettingsRow
+        label="What happens to clean copies"
+        htmlFor="fork-clean-action"
+        help="What apply does to the clean copies you tick: remove them from playlists, hide/quarantine them, or just flag them. No file is deleted."
+      >
         <Select<Action>
           id="fork-clean-action"
-          aria-label="What apply does"
+          aria-label="What happens to clean copies"
           value={asAction(clean.action)}
           options={ACTIONS}
           onChange={(action) => saveCleanPatch({ action })}
         />
       </SettingsRow>
       <SettingsRow
-        label="Also select medium-confidence matches"
+        label="Also pick medium-confidence matches"
         htmlFor="fork-clean-medium"
-        help="High confidence is always pre-selected. Songs titled “Clean” and clean-only releases are never pre-selected."
+        help="High-confidence matches are always ticked. This adds less certain ones. Files literally titled “Clean” and clean-only releases are never auto-ticked."
       >
         <PillToggle
           id="fork-clean-medium"
-          aria-label="Also select medium-confidence matches"
+          aria-label="Also pick medium-confidence matches"
           checked={clean.includeMedium === true}
           onChange={(event) => saveCleanPatch({ includeMedium: event.target.checked })}
         />
@@ -133,7 +137,7 @@ function VersionSettings() {
       <SettingsRow
         label="Pairing tolerance (seconds)"
         htmlFor="fork-clean-tolerance"
-        help="Max length difference between an explicit and a clean copy."
+        help="When the scanner looks for the clean twin of a song, allow the two files' lengths to differ by up to this many seconds. Raise it for tracks whose intro/outro differs (e.g. radio edits). Default 4."
       >
         <SettingsCommitInput
           id="fork-clean-tolerance"
@@ -151,7 +155,7 @@ function VersionSettings() {
       <SettingsRow
         label="Read advisory tags from files"
         htmlFor="fork-clean-tags"
-        help="iTunes rtng / ITUNESADVISORY tags (read only)."
+        help="Read the iTunes content-rating tag stored in each file (rtng / ITUNESADVISORY: 1 = explicit, 2 = clean). Read-only; nothing is written to the files."
       >
         <PillToggle
           id="fork-clean-tags"
@@ -163,7 +167,7 @@ function VersionSettings() {
       <SettingsRow
         label="File quarantine folder"
         htmlFor="fork-clean-folder"
-        help="Optional and off by default. When on, apply can move clean copies into this folder (same drive only, never deleted, moved back on revert)."
+        help="Off by default. When on, “apply” moves clean copies into this folder instead of deleting them (same drive only). Revert moves them back."
       >
         <SettingsCommitInput
           id="fork-clean-folder"
