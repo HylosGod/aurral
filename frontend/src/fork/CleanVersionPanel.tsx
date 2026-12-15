@@ -306,7 +306,8 @@ function QuarantineAndRuns({
               const status = textOf(entry.replacementStatus) || "pending";
               const detail = textOf(entry.replacementDetail);
               const retryable =
-                textOf(entry.mode) === "flag" && (status === "failed" || status === "blocked");
+                textOf(entry.mode) === "flag" &&
+                (status === "failed" || status === "blocked" || status === "replaced_download");
               return (
                 <li key={String(trackId)}>
                   {`${textOf(entry.mode)} · ${textOf(entry.confidence)} · ${replacementLabel(entry)} · ${textOf(entry.path) || `track ${String(trackId)}`}`}

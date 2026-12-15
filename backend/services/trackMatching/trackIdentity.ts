@@ -4,7 +4,7 @@
 // durationMs/MBIDs/aliases) without renaming established fields, and attaches
 // the semantic variant profile extracted from the requested title.
 
-import { extractVariants } from "./semanticPolicy.ts";
+import { extractVariants, stripCleanVersionMarkers } from "./semanticPolicy.ts";
 import type { ReleaseTrack } from "./semanticPolicy.ts";
 import { getYear } from "../providers/metadataRanking.ts";
 import { cleanText } from "./candidateNormalizer.ts";
@@ -55,7 +55,15 @@ export type SearchTrackRequest = Partial<
 >;
 
 export function buildTrackRequest(context: TrackContext = {}) {
-  const trackName = cleanText(context.trackName);
+  // An explicit-only replacement must anchor on the base recording, not on
+  // the clean edit being replaced: searching the radio edit's title
+  // preferentially finds more radio edits (and their markers are filtered
+  // out anyway). Strip the version markers; the clean copy's duration stays
+  // as evidence, so a longer explicit counterpart lands as held-for-review
+  // for approval instead of being auto-rejected on length.
+  const requireExplicit = context.requireExplicit === true;
+  const rawTrackName = cleanText(context.trackName);
+  const trackName = requireExplicit ? stripCleanVersionMarkers(rawTrackName) : rawTrackName;
   return {
     artistName: cleanText(context.artistName),
     artistAliases: cleanTextList(context.artistAliases),
@@ -84,7 +92,7 @@ export function buildTrackRequest(context: TrackContext = {}) {
     albumTrackCount: cleanPositiveInt(context.albumTrackCount),
     albumTrackTitles: cleanTextList(context.albumTrackTitles),
     secondaryTypes: cleanTextList(context.secondaryTypes),
-    requireExplicit: context.requireExplicit === true,
+    requireExplicit,
   };
 }
 

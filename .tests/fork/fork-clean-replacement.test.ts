@@ -15,7 +15,11 @@ import {
   revertCleanVersions,
 } from "../../backend/fork/policies/cleanVersionStore.ts";
 import { processPendingCleanReplacements } from "../../backend/fork/policies/cleanReplacementProcessor.ts";
-import { hasCleanVersionMarker } from "../../backend/services/trackMatching/semanticPolicy.ts";
+import {
+  hasCleanVersionMarker,
+  stripCleanVersionMarkers,
+} from "../../backend/services/trackMatching/semanticPolicy.ts";
+import { buildTrackRequest } from "../../backend/services/trackMatching/trackIdentity.ts";
 import {
   validateDownloadedTrackFile,
   POST_DOWNLOAD_DECISIONS,
@@ -207,6 +211,23 @@ test("unverified twin falls through to an explicit download search, then resolve
   assert.equal(resolved?.mode, "flag");
   assert.equal(monitored(fx.aurral, fx.clean.trackId), 1);
   assert.ok(playlistTrackIds(fx.aurral).includes(fx.clean.trackId));
+
+  // A forced run re-checks even a completed replacement (e.g. the swap
+  // landed another copy of the clean audio from an unmarked listing).
+  const recheck = await processPendingCleanReplacements({
+    forkDb: fx.fork,
+    aurralDb: fx.aurral,
+    libraryRoot: fx.lib,
+    trackIds: [fx.clean.trackId],
+    startReplacement: async () => ({ state: "searching", jobId: "job-3" }),
+  });
+  assert.deepEqual(
+    recheck.outcomes.map((o) => o.action),
+    ["searching"],
+  );
+  const restarted = listQuarantine(fx.fork)[0];
+  assert.equal(restarted?.replacementJobId, "job-3");
+  assert.equal(restarted?.attempts, 2);
 });
 
 test("blocked starts stay blocked until forced; forced retry can start the search", async () => {
@@ -315,6 +336,28 @@ test("explicit markers: radio edits count; a song named Clean does not", () => {
   assert.equal(hasCleanVersionMarker("Money - Radio Version"), true);
   assert.equal(hasCleanVersionMarker("Clean"), false);
   assert.equal(hasCleanVersionMarker("Money"), false);
+  assert.equal(stripCleanVersionMarkers("Frontin’ (radio mix)"), "Frontin’");
+  assert.equal(stripCleanVersionMarkers("Money - Clean Version"), "Money");
+  assert.equal(stripCleanVersionMarkers("Clean"), "Clean");
+  assert.equal(stripCleanVersionMarkers("Money (feat. Guest)"), "Money (feat. Guest)");
+});
+
+test("explicit replacement requests anchor on the base recording, not the clean edit", () => {
+  const explicit = buildTrackRequest({
+    trackName: "Frontin’ (radio mix)",
+    durationMs: 236_587,
+    requireExplicit: true,
+  });
+  assert.equal(explicit.trackName, "Frontin’");
+  assert.equal(explicit.durationMs, 236_587);
+  assert.equal(explicit.requireExplicit, true);
+  const ordinary = buildTrackRequest({
+    trackName: "Frontin’ (radio mix)",
+    durationMs: 236_587,
+  });
+  assert.equal(ordinary.trackName, "Frontin’ (radio mix)");
+  assert.equal(ordinary.durationMs, 236_587);
+  assert.equal(ordinary.requireExplicit, false);
 });
 
 function stubParsed(title: string): IAudioMetadata {

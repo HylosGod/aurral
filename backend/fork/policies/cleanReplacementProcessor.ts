@@ -458,6 +458,10 @@ export async function processPendingCleanReplacements(
           );
         case "blocked":
           return forced.has(row.trackId);
+        case "replaced_download":
+          // Forced runs may re-check a completed replacement (e.g. the swap
+          // landed another copy of the clean audio from an unmarked listing).
+          return forced.has(row.trackId);
         default:
           return false;
       }
