@@ -165,12 +165,9 @@ test("full clean-up previews each available step and runs them in order", async 
   assert.equal(preview.preview.kind, "sequence");
   assert.deepEqual(
     preview.preview.steps.map((step) => step.kind),
-    ["fetchart", "lyrics", "move"],
+    ["retag", "fetchart", "lyrics", "move"],
   );
-  assert.ok(
-    preview.preview.skipped.includes("mbsync") &&
-      preview.preview.skipped.includes("replaygain"),
-  );
+  assert.ok(preview.preview.skipped.includes("replaygain"));
   // A query step previews with `beet ls`; only --pretend steps may spawn here.
   assert.ok(spawned.every((args) => args.includes("--pretend")));
 
@@ -182,8 +179,15 @@ test("full clean-up previews each available step and runs them in order", async 
     .slice(before)
     .filter((args) => !args.includes("--pretend"))
     .map((args) => args[2]);
-  assert.deepEqual(ran, ["fetchart", "lyrics", "move"]);
-  assert.match(result.tail.join("\n"), /steps: fetchart=ok, lyrics=ok, move=ok/);
+  assert.deepEqual(ran, ["import", "fetchart", "lyrics", "move"]);
+  const retagArgs = spawned.find((args) => args[2] === "import") ?? [];
+  for (const flag of ["-L", "-I", "-q", "--quiet-fallback=skip", "-C", "-M", "-w"]) {
+    assert.ok(retagArgs.includes(flag), `retag args include ${flag}`);
+  }
+  assert.match(result.tail.join("\n"), /steps: retag=ok, fetchart=ok, lyrics=ok, move=ok/);
+  const retagPreview = preview.preview.steps.find((step) => step.kind === "retag");
+  assert.equal(retagPreview?.mode, "query");
+  assert.equal(retagPreview?.count, 1);
 });
 
 test("container mode passes the overlay as a container path, and needs a mapping for it", async () => {  const fork = fixtureForkDb();

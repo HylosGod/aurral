@@ -8,7 +8,7 @@
 //  1. runReadOnlyBeet(): execFile (no shell) with a timeout, an output cap and a
 //     hard allowlist of read-only Beets commands (version, config, ls, export,
 //     stats). Discovery and the library-sync fallback only ever use this layer.
-//  2. runBeetsJob(): tag-writing jobs (import, mbsync, fetchart...), limited to
+//  2. runBeetsJob(): tag-writing jobs (import, retag, fetchart...), limited to
 //     the allowlist in jobs.ts, streamed to a per-run log. The fork service
 //     runs one only after the user approved its dry-run preview.
 //

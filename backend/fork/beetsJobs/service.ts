@@ -86,7 +86,11 @@ export function buildJobOverlay(
   );
   return buildBeetsOverlay({
     providers: deps.registry.list(),
-    selections: { enabledSteps: steps.enabledSteps, stepOptions: steps.stepOptions },
+    selections: {
+      enabledSteps: steps.enabledSteps,
+      stepOptions: steps.stepOptions,
+      mergeDuplicates: true,
+    },
     discoveredPlugins: [...loaded, ...installed],
     userPlugins,
   });

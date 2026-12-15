@@ -2,7 +2,7 @@
 // one is previewed before it is allowed to run for real.
 //
 //  - "pretend" jobs have a real dry-run flag in Beets (import --pretend,
-//    mbsync --pretend): the preview runs the command itself with that flag.
+//    move --pretend): the preview runs the command itself with that flag.
 //  - "query" jobs have no dry-run flag: the preview is a read-only `beet ls`
 //    of exactly the items/albums the job will touch.
 //
@@ -17,8 +17,8 @@ import path from "node:path";
 export type BeetsJobKind =
   | "maintenance"
   | "import"
+  | "retag"
   | "move"
-  | "mbsync"
   | "fetchart"
   | "embedart"
   | "lyrics"
@@ -35,7 +35,7 @@ export type BeetsJobKind =
  * `move` is appended only when the job sets `includeMove`.
  */
 export const MAINTENANCE_STEPS: readonly BeetsJobKind[] = [
-  "mbsync",
+  "retag",
   "fetchart",
   "embedart",
   "lyrics",
@@ -95,7 +95,7 @@ export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
     command: "maintenance",
     label: "Full clean-up (tag, art, extras, organize)",
     description:
-      "One approval runs the safe chain in order: re-tag from MusicBrainz → fetch cover art → embed art → lyrics → genres → volume tags, then optionally move/rename files. Anything your Beets cannot run is skipped and listed in the preview. Use this when you just want an album or artist fixed end to end.",
+      "One approval runs the safe chain in order: re-tag across every metadata provider your Beets has enabled → fetch cover art → embed art → lyrics → genres → volume tags, then optionally move/rename files. Anything your Beets cannot run is skipped and listed in the preview. Use this when you just want an album or artist fixed end to end.",
     writesFiles: true,
   }),
   import: job({
@@ -107,13 +107,13 @@ export const BEETS_JOBS: Record<BeetsJobKind, JobSpec> = {
     runFlags: ["--quiet"],
     takesPaths: true,
   }),
-  mbsync: job({
-    command: "mbsync",
-    plugin: "mbsync",
-    label: "Re-tag from MusicBrainz",
+  retag: job({
+    command: "import",
+    label: "Re-tag from all metadata providers",
     description:
-      "Re-fetch titles, artist, year, label and track numbers for albums Beets already matched to MusicBrainz. This is the “fix the tagging” job. Albums with no MusicBrainz match are left alone.",
-    pretend: "--pretend",
+      "Re-match albums against every metadata provider your Beets has enabled (MusicBrainz, Discogs, Deezer, Bandcamp, Spotify, Beatport and any others). Beets compares the candidates from all of them and applies the best match; uncertain matches are skipped so weak guesses never overwrite tags. This is the “fix the tagging” job and the first step of Full clean-up.",
+    albums: true,
+    runFlags: ["-L", "-I", "-q", "--quiet-fallback=skip", "-C", "-M", "-w"],
   }),
   move: job({
     command: "move",

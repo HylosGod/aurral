@@ -29,6 +29,8 @@ export type CleanupSelections = {
   paths?: Record<string, string>;
   /** Move files (true) or copy (false) on import. Omit to keep the user's value. */
   move?: boolean;
+  /** Merge re-imported albums into the existing library instead of prompting/skipping duplicate albums. */
+  mergeDuplicates?: boolean;
 };
 
 export type BeetsConfig = Record<string, unknown> & { plugins?: string[] };
@@ -88,6 +90,54 @@ const PROVIDER_BLOCKS: Record<string, BlockBuilder> = {
     ),
   }),
   deezer: (settings) => ({ deezer: pick(settings.options, ["source_weight", "search_limit"]) }),
+  bandcamp: (settings) => ({
+    bandcamp: pick(settings.options, [
+      "source_weight",
+      "data_source_mismatch_penalty",
+      "include_digital_only_tracks",
+      "search_max",
+      "art",
+      "exclude_extra_fields",
+    ]),
+  }),
+  beatport: (settings) => ({
+    beatport: withSecret(
+      pick(settings.options, ["source_weight", "search_limit", "username", "password"]),
+      "password",
+      credential(settings, "password"),
+    ),
+  }),
+  beatport4: (settings) => ({
+    beatport4: withSecret(
+      withSecret(
+        pick(settings.options, [
+          "source_weight",
+          "data_source_mismatch_penalty",
+          "search_limit",
+          "tokenfile",
+          "username",
+          "password",
+          "art",
+          "art_mode",
+          "genres",
+        ]),
+        "password",
+        credential(settings, "password"),
+      ),
+      "username",
+      credential(settings, "username"),
+    ),
+  }),
+  tidal: (settings) => ({
+    tidal: withSecret(
+      pick(settings.options, ["source_weight", "search_limit", "tokenfile", "country"]),
+      "tokenfile",
+      credential(settings, "tokenfile"),
+    ),
+  }),
+  jiosaavn: (settings) => ({
+    jiosaavn: pick(settings.options, ["source_weight", "search_limit"]),
+  }),
   acoustid: (settings) => ({
     acoustid: withSecret({}, "apikey", credential(settings, "apiKey")),
     chroma: pick(settings.options, ["auto"]),
@@ -173,8 +223,15 @@ function pickSupportedPlugins(input: OverlayInput) {
     if (provider.beetsPlugins.length > 0 && available.length === 0)
       unsupportedProviders.push(provider.id);
     picked.push(...available);
-    if (available.length > 0)
-      mergeBlocks(enabledProviderBlocks, PROVIDER_BLOCKS[provider.id]?.(settings) ?? {});
+    if (available.length > 0) {
+      // Core providers use their own id (e.g. coverart) while Beets-discovered
+      // providers are `beets:<plugin>`; accept a block keyed by either so every
+      // enabled provider's options reach Beets.
+      const blocks = [provider.id, ...provider.beetsPlugins]
+        .map((key) => PROVIDER_BLOCKS[key])
+        .filter((builder): builder is BlockBuilder => Boolean(builder));
+      for (const build of new Set(blocks)) mergeBlocks(enabledProviderBlocks, build(settings));
+    }
   }
   return { picked, skippedPlugins, unsupportedProviders, enabledProviderBlocks };
 }
@@ -204,9 +261,17 @@ export function buildBeetsOverlay(input: OverlayInput): OverlayResult {
   if (selections.libraryDir) overlay.directory = selections.libraryDir;
   if (selections.beetsLibraryDb) overlay.library = selections.beetsLibraryDb;
   if (selections.paths) overlay.paths = selections.paths;
+  const importBlock: Record<string, unknown> = isPlainRecord(overlay.import)
+    ? { ...overlay.import }
+    : {};
   if (selections.move !== undefined) {
-    overlay.import = { move: selections.move, copy: !selections.move };
+    importBlock.move = selections.move;
+    importBlock.copy = !selections.move;
   }
+  // Re-importing albums that are already in the library (library-mode autotag)
+  // must merge into them; quiet mode otherwise treats them as duplicates and skips.
+  if (selections.mergeDuplicates) importBlock.duplicate_action = "merge";
+  if (Object.keys(importBlock).length > 0) overlay.import = importBlock;
   const plugins = [...new Set([...input.userPlugins, ...picked])].sort();
   if (plugins.length > 0) overlay.plugins = plugins;
   return { overlay, skippedPlugins, unsupportedProviders };

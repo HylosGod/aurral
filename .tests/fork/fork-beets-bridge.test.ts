@@ -3,6 +3,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { test } from "vite-plus/test";
 import { buildBeetsOverlay } from "../../backend/fork/beets/beetsConfig.ts";
+import type { MetadataProvider, ProviderSettings } from "../../backend/fork/metadata/types.ts";
 import type { BeetsDiscovery } from "../../backend/fork/beets/index.ts";
 import { migrateForkDb } from "../../backend/fork/db/forkDb.ts";
 import {
@@ -133,6 +134,38 @@ test("enabling a Beets provider adds its plugin to the Beets overlay; credential
     userPlugins: [],
   });
   assert.ok(overlay.plugins?.includes("fetchart"));
+});
+
+test("overlay maps every beets provider block and merges library re-imports across all sources", () => {
+  const beets = (id: string, plugin: string): MetadataProvider => ({
+    id,
+    displayName: id,
+    description: "",
+    capabilities: [],
+    requiredCredentials: [],
+    defaults: { enabled: true, priority: 1 },
+    beetsPlugins: [plugin],
+    origin: "beets",
+  });
+  const settings = (options: Record<string, unknown>): ProviderSettings => ({
+    enabled: true,
+    priority: 1,
+    credentials: {},
+    options,
+  });
+  const { overlay } = buildBeetsOverlay({
+    providers: [
+      { provider: beets("beets:bandcamp", "bandcamp"), settings: settings({ search_max: 3 }) },
+      { provider: beets("beets:beatport4", "beatport4"), settings: settings({ genres: "sub" }) },
+    ],
+    selections: { enabledSteps: [], mergeDuplicates: true },
+    discoveredPlugins: ["bandcamp", "beatport4"],
+    userPlugins: ["musicbrainz", "bandcamp", "beatport4"],
+  });
+  assert.deepEqual(overlay.bandcamp, { search_max: 3 });
+  assert.deepEqual(overlay.beatport4, { genres: "sub" });
+  assert.equal((overlay.import as Record<string, unknown>).duplicate_action, "merge");
+  assert.deepEqual(overlay.plugins, ["bandcamp", "beatport4", "musicbrainz"]);
 });
 
 test("outside index: preview, apply, rename by recording ID, stale preview refused, identified tracks skipped", async () => {

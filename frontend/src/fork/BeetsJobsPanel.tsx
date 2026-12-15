@@ -48,6 +48,7 @@ const JOB_TITLES: Record<string, string> = {
   maintenance: "Full clean-up",
   import: "Import new folders",
   move: "Move / organize files",
+  retag: "Re-tag from all providers",
   mbsync: "Re-tag from MusicBrainz",
   fetchart: "Fetch cover art",
   embedart: "Embed cover art",
@@ -406,7 +407,7 @@ export function BeetsJobsPanel() {
   return (
     <SettingsGroup
       title="Beets jobs"
-      note="A job changes tags or files, so Aurral always previews it and waits for your approval. Single jobs do one thing. Full clean-up runs the safe chain in order (re-tag, cover art, lyrics, genres, volume tags) and can optionally move/rename files last. Steps your Beets cannot run are skipped and listed."
+      note="A job changes tags or files, so Aurral always previews it and waits for your approval. Single jobs do one thing. Full clean-up runs the safe chain in order (re-tag across all your metadata providers, cover art, lyrics, genres, volume tags) and can optionally move/rename files last. Steps your Beets cannot run are skipped and listed."
     >
       {runnable ? null : (
         <SettingsNote tone="warning">
@@ -426,7 +427,7 @@ const JOB_KINDS = [
   "maintenance",
   "move",
   "import",
-  "mbsync",
+  "retag",
   "fetchart",
   "embedart",
   "lyrics",
