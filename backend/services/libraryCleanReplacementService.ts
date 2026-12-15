@@ -23,6 +23,8 @@ import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracke
 import { withCompilationCredit } from "./downloadJobs/compilationCredit.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
 import { recordTrackJobQueued } from "./aurralHistoryService.ts";
+import { stripCleanVersionMarkers } from "./trackMatching/semanticPolicy.ts";
+import { logger } from "./logger.ts";
 
 export type CleanReplacementPlan =
   | { ok: true; job: DownloadJob; origin: { source: string; key: string } | null }
@@ -82,6 +84,20 @@ async function startReplacementSearch({
     source,
   });
   if (!replacementJobId) return { ok: false, reason: "alreadySearching" };
+
+  // Tag repair writes the job's title onto the landed file; for an explicit
+  // replacement that title must be the base title, not the clean edit's.
+  if (requireExplicit) {
+    try {
+      const stripped = stripCleanVersionMarkers(String(sourceJob.trackName ?? ""));
+      if (stripped && stripped !== sourceJob.trackName)
+        downloadTracker.updateMetadata(replacementJobId, { trackName: stripped });
+    } catch (error) {
+      logger.warn("library", "Could not strip clean marker from replacement job title", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   // Block just this candidate inside its provider when the search is aimed
   // back at the origin source. A new explicit copy from the same provider

@@ -814,6 +814,29 @@ export async function validateDownloadedTrackFile({
     };
   }
 
+  // A radio edit is a different cut of the song, so an explicit replacement
+  // for one cannot be the same length: a same-length file is the edit again,
+  // however its listing was titled.
+  if (
+    trackRequest.requireExplicit === true &&
+    trackRequest.explicitMustDifferInLength === true &&
+    actualDurationMs != null &&
+    trackRequest.durationMs != null &&
+    Math.abs(actualDurationMs - trackRequest.durationMs) <= 2000
+  ) {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.FAILED,
+      valid: false,
+      blocked: false,
+      reason: "downloaded file has the same length as the clean radio edit; the explicit version is required",
+      filePath,
+      quality: quality.quality,
+      actual: { tags: actual, durationMs: actualDurationMs },
+      actualDurationMs,
+      parsedTags: actual,
+    };
+  }
+
   // The caller resolves a folder's ISRCs once and passes each file's recording
   // here. A file without a resolved ISRC validates exactly as before.
   const { decision, reason, contradictions, verification } = evaluateDownloadedRecordingIdentity({

@@ -4,7 +4,11 @@
 // durationMs/MBIDs/aliases) without renaming established fields, and attaches
 // the semantic variant profile extracted from the requested title.
 
-import { extractVariants, stripCleanVersionMarkers } from "./semanticPolicy.ts";
+import {
+  extractVariants,
+  hasRadioEditMarker,
+  stripCleanVersionMarkers,
+} from "./semanticPolicy.ts";
 import type { ReleaseTrack } from "./semanticPolicy.ts";
 import { getYear } from "../providers/metadataRanking.ts";
 import { cleanText } from "./candidateNormalizer.ts";
@@ -64,6 +68,10 @@ export function buildTrackRequest(context: TrackContext = {}) {
   const requireExplicit = context.requireExplicit === true;
   const rawTrackName = cleanText(context.trackName);
   const trackName = requireExplicit ? stripCleanVersionMarkers(rawTrackName) : rawTrackName;
+  // A radio edit is a structurally different cut, so an explicit replacement
+  // for one must differ in length; a same-length landing is the edit again
+  // (mislabeled listings pass title checks). The validator enforces this.
+  const explicitMustDifferInLength = requireExplicit && hasRadioEditMarker(rawTrackName);
   return {
     artistName: cleanText(context.artistName),
     artistAliases: cleanTextList(context.artistAliases),
@@ -93,6 +101,7 @@ export function buildTrackRequest(context: TrackContext = {}) {
     albumTrackTitles: cleanTextList(context.albumTrackTitles),
     secondaryTypes: cleanTextList(context.secondaryTypes),
     requireExplicit,
+    explicitMustDifferInLength,
   };
 }
 

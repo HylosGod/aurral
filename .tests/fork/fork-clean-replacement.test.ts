@@ -351,6 +351,16 @@ test("explicit replacement requests anchor on the base recording, not the clean 
   assert.equal(explicit.trackName, "Frontin’");
   assert.equal(explicit.durationMs, 236_587);
   assert.equal(explicit.requireExplicit, true);
+  assert.equal(explicit.explicitMustDifferInLength, true);
+  assert.equal(
+    buildTrackRequest({ trackName: "Money (Clean)", requireExplicit: true })
+      .explicitMustDifferInLength,
+    false,
+  );
+  assert.equal(
+    buildTrackRequest({ trackName: "Frontin’ (radio mix)" }).explicitMustDifferInLength,
+    false,
+  );
   const ordinary = buildTrackRequest({
     trackName: "Frontin’ (radio mix)",
     durationMs: 236_587,
@@ -360,13 +370,13 @@ test("explicit replacement requests anchor on the base recording, not the clean 
   assert.equal(ordinary.requireExplicit, false);
 });
 
-function stubParsed(title: string): IAudioMetadata {
+function stubParsed(title: string, durationSec = 248): IAudioMetadata {
   return audioMetadata({
     common: { title, artist: "Daft Punk", album: "Random Access Memories", year: 2013 },
     format: {
       trackInfo: [],
       tagTypes: [],
-      duration: 248,
+      duration: durationSec,
       lossless: true,
       sampleRate: 44100,
       bitsPerSample: 16,
@@ -410,4 +420,35 @@ test("post-download: a clean-marked file fails an explicit replacement, manual p
     options: { parseFile: async () => stubParsed("Get Lucky (Clean)"), manualSelection: true },
   });
   assert.equal(manual.valid, true, JSON.stringify(manual));
+});
+
+test("post-download: a same-length landing fails when the clean source was a radio edit", async () => {
+  const radioRequest = {
+    ...GET_LUCKY,
+    trackName: "Get Lucky (radio mix)",
+    requireExplicit: true,
+    manualReplacementSearch: true,
+    upgradeForJobId: "j1",
+  };
+  const sameLength = await validateDownloadedTrackFile({
+    request: radioRequest,
+    filePath: "/staging/Get Lucky.flac",
+    source: "slskd",
+    options: { parseFile: async () => stubParsed("Get Lucky") },
+  });
+  assert.equal(sameLength.valid, false);
+  assert.equal(sameLength.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+  assert.match(sameLength.reason ?? "", /same length as the clean radio edit/);
+
+  // A longer landing (the album cut) is not failed by the length guard; it
+  // may still land as held-for-review on duration evidence, which the
+  // pipeline surfaces for approval rather than silently swapping.
+  const longer = await validateDownloadedTrackFile({
+    request: radioRequest,
+    filePath: "/staging/Get Lucky.flac",
+    source: "slskd",
+    options: { parseFile: async () => stubParsed("Get Lucky", 273) },
+  });
+  assert.notEqual(longer.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+  assert.doesNotMatch(longer.reason ?? "", /same length/);
 });

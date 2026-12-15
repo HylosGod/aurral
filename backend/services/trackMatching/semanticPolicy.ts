@@ -195,6 +195,14 @@ export function hasCleanVersionMarker(value: string | null | undefined) {
 
 const CLEAN_VERSION_WORDS = /\b(?:clean|edited|censored|radio\s+(?:edit|version|mix))\b/i;
 
+/** True when a radio edit/version/mix marker sits in a version group. */
+export function hasRadioEditMarker(value: string | null | undefined) {
+  const groups = String(value || "")
+    .split(/[()[\]{}]|\s[-–—]+\s/u)
+    .map(normalizeVariantText);
+  return groups.slice(1).some((group) => /\bradio\s+(?:edit|version|mix)\b/.test(group));
+}
+
 /**
  * Title with clean-version marker groups removed ("Frontin' (radio mix)" ->
  * "Frontin'"). A song actually named "Clean" is untouched (no marker group).

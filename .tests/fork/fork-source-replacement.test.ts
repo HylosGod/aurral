@@ -13,6 +13,7 @@ const hoisted = vi.hoisted(() => ({
     getJob: vi.fn(() => ({ id: "job-9" })),
     enqueueDownloadPipeline: vi.fn(() => true),
     findActiveUpgradeJob: vi.fn(() => null),
+    updateMetadata: vi.fn(() => undefined),
   },
   resolve: vi.fn((): unknown => null),
   credit: vi.fn(async (): Promise<unknown> => null),
@@ -67,6 +68,7 @@ const sourceJob = {
   id: "src-1",
   status: "done",
   finalPath: "/music/x.flac",
+  trackName: "Money (Clean)",
   downloadSource: "slskd",
   remoteUsername: "user1",
   remoteFilename: "file.flac",
@@ -101,6 +103,7 @@ test("re-grab from the origin source denies the exact origin candidate", async (
   assert.deepEqual(hoisted.tracker.recordDeniedSource.mock.calls, [
     ["job-9", "slskd", origin.key],
   ]);
+  assert.equal(hoisted.tracker.updateMetadata.mock.calls.length, 0);
   assert.equal(hoisted.updateState.mock.calls.length, 0);
 });
 
@@ -157,6 +160,9 @@ test("clean replacement still denies the origin and requires explicit", async ()
   const result = await cleanReplaceLibraryTrack({ trackId: 5 });
   assert.ok(result.ok);
   assert.equal(result.denied?.source, "slskd");
+  assert.deepEqual(hoisted.tracker.updateMetadata.mock.calls, [
+    ["job-9", { trackName: "Money" }],
+  ]);
   assert.deepEqual(hoisted.tracker.addReplacementSearchJob.mock.calls[0]?.[1], {
     requireExplicit: true,
     source: "slskd",
