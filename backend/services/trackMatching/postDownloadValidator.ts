@@ -45,6 +45,7 @@ import { isRequestedYoutubeAlbum, readYoutubeFile } from "./youtubeEvidence.ts";
 import { scoreTextMatch } from "../providers/metadataRanking.ts";
 import { validateParsedQuality } from "../qualityProfile.ts";
 import { checkAudioIntegrity, type AudioIntegrity } from "./audioIntegrity.ts";
+import { hasCleanVersionMarker } from "./semanticPolicy.ts";
 import { logger } from "../logger.ts";
 
 export const POST_DOWNLOAD_DECISIONS = {
@@ -789,6 +790,27 @@ export async function validateDownloadedTrackFile({
       actual: { tags: actual, durationMs: actualDurationMs },
       parsedTags: actual,
       manualSelection: true,
+    };
+  }
+
+  // A clean-version replacement must land an explicit copy, whatever search
+  // path produced this file (album grabs never see the pre-download marker
+  // filter). Manual selections are the user's own identity decision and keep
+  // their bypass above; automated replacements are held to the requirement.
+  if (
+    trackRequest.requireExplicit === true &&
+    [actual.title, actual.filenameTitle, path.basename(filePath)].some(hasCleanVersionMarker)
+  ) {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.FAILED,
+      valid: false,
+      blocked: false,
+      reason: "downloaded file is a clean/edited version; an explicit copy is required",
+      filePath,
+      quality: quality.quality,
+      actual: { tags: actual, durationMs: actualDurationMs },
+      actualDurationMs,
+      parsedTags: actual,
     };
   }
 

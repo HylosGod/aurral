@@ -182,13 +182,15 @@ export function detectNoise(value: string | null | undefined) {
 }
 
 // A clean/edited marker is only a version when it sits in a version group
-// ("Song (Clean)", "Song - Clean Version"). The song's own name may be "Clean",
-// so this ignores the first group.
+// ("Song (Clean)", "Song - Clean Version", "Song (Radio Edit)"). The song's
+// own name may be "Clean", so this ignores the first group.
 export function hasCleanVersionMarker(value: string | null | undefined) {
   const groups = String(value || "")
     .split(/[()[\]{}]|\s[-–—]+\s/u)
     .map(normalizeVariantText);
-  return groups.slice(1).some((group) => /\b(?:clean|edited|censored)\b/.test(group));
+  return groups
+    .slice(1)
+    .some((group) => /\b(?:clean|edited|censored|radio\s+(?:edit|version|mix))\b/.test(group));
 }
 
 // Variants where ANY difference between the requested and offered version is

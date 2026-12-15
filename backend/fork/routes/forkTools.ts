@@ -45,6 +45,7 @@ import {
   previewCleanVersions,
   revertCleanVersions,
 } from "../policies/cleanVersionStore.ts";
+import { processPendingCleanReplacements } from "../policies/cleanReplacementProcessor.ts";
 import { ensureBeetsDiscovery, forkRegistry } from "../service.ts";
 import { spaceGateStatus } from "../spaceGate/gate.ts";
 
@@ -86,6 +87,10 @@ const cleanRequest = v.object({
   include: v.optional(idList, []),
   exclude: v.optional(idList, []),
   moveFiles: v.optional(v.boolean(), false),
+});
+const cleanProcessRequest = v.object({
+  trackIds: v.optional(idList, []),
+  dryRun: v.optional(v.boolean(), false),
 });
 const jobRequest = v.object({
   kind: v.picklist(BEETS_JOB_KINDS),
@@ -362,17 +367,41 @@ export default new Hono<AppEnv>()
       }
     },
   )
-  .post("/clean-versions/apply", requireAuth, requireAdmin, validate("json", approval), (c) => {
-    try {
-      const result = applyCleanVersions(getForkDb(), aurralDb(), c.req.valid("json"), {
-        libraryRoot: libraryRoot(),
-      });
-      refreshLibraryViews();
-      return c.json({ result: toJson(result) }, 200);
-    } catch (error) {
-      return failure(c, error);
-    }
-  })
+  .post(
+    "/clean-versions/apply",
+    requireAuth,
+    requireAdmin,
+    validate("json", approval),
+    async (c) => {
+      try {
+        const result = applyCleanVersions(getForkDb(), aurralDb(), c.req.valid("json"), {
+          libraryRoot: libraryRoot(),
+        });
+        // Flagged tracks start replacing themselves right away: hold back
+        // tracks whose explicit twin is already in the library, otherwise
+        // start an explicit-only download search in the background.
+        let replacements: Awaited<ReturnType<typeof processPendingCleanReplacements>> | null =
+          null;
+        if (result.status === "applied") {
+          try {
+            replacements = await processPendingCleanReplacements({
+              forkDb: getForkDb(),
+              aurralDb: aurralDb(),
+              libraryRoot: libraryRoot(),
+            });
+          } catch (error) {
+            logger.warn("fork", "clean-version replacement pass after apply failed", {
+              message: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+        refreshLibraryViews();
+        return c.json({ result: toJson({ ...result, replacements }) }, 200);
+      } catch (error) {
+        return failure(c, error);
+      }
+    },
+  )
   .post(
     "/clean-versions/:runId/revert",
     requireAuth,
@@ -386,6 +415,28 @@ export default new Hono<AppEnv>()
           Number(c.req.valid("param").runId),
         );
         refreshLibraryViews();
+        return c.json({ result: toJson(result) }, 200);
+      } catch (error) {
+        return failure(c, error);
+      }
+    },
+  )
+  .post(
+    "/clean-versions/process-replacements",
+    requireAuth,
+    requireAdmin,
+    validate("json", cleanProcessRequest),
+    async (c) => {
+      try {
+        const body = c.req.valid("json");
+        const result = await processPendingCleanReplacements({
+          forkDb: getForkDb(),
+          aurralDb: aurralDb(),
+          libraryRoot: libraryRoot(),
+          trackIds: body.trackIds.length > 0 ? body.trackIds : undefined,
+          dryRun: body.dryRun === true,
+        });
+        if (body.dryRun !== true) refreshLibraryViews();
         return c.json({ result: toJson(result) }, 200);
       } catch (error) {
         return failure(c, error);

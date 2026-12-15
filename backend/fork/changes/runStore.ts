@@ -166,11 +166,19 @@ export function saveChangeItems(
     "INSERT INTO fork_change_items (run_id, seq, target, target_id, action, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
   db.transaction(() => {
-    db.prepare("DELETE FROM fork_change_items WHERE run_id = ?").run(runId);
-    items.forEach((item, seq) =>
+    // Append after any items already recorded for this run: apply flows save
+    // once, but follow-up passes (e.g. clean-version replacements recorded
+    // under the flagging run) add their items later without erasing the rest.
+    const offset =
+      db
+        .prepare<[number], { next: number }>(
+          "SELECT COALESCE(MAX(seq), -1) + 1 AS next FROM fork_change_items WHERE run_id = ?",
+        )
+        .get(runId)?.next ?? 0;
+    items.forEach((item, index) =>
       insert.run(
         runId,
-        seq,
+        offset + index,
         item.target,
         item.targetId,
         item.action,

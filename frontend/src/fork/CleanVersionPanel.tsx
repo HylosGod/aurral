@@ -227,11 +227,29 @@ function CandidateList({
   );
 }
 
+const REPLACEMENT_LABELS: Record<string, string> = {
+  pending: "replacement queued",
+  searching: "searching for an explicit copy",
+  replaced_twin: "replaced by the explicit copy already in your library",
+  replaced_download: "explicit copy downloaded",
+  failed: "no explicit copy found yet — will retry",
+  blocked: "replacement blocked",
+};
+
+function replacementLabel(entry: Record<string, unknown>) {
+  const status = textOf(entry.replacementStatus) || "pending";
+  if (status === "replaced_twin" && numberOf(entry.replacementTrackId) > 0)
+    return `replaced by explicit copy #${String(numberOf(entry.replacementTrackId))}`;
+  return REPLACEMENT_LABELS[status] ?? status;
+}
+
 function QuarantineAndRuns({
   onRevert,
+  onProcess,
   busy,
 }: {
   onRevert: (runId: number) => void;
+  onProcess: (trackIds: number[]) => void;
   busy: boolean;
 }) {
   const state = useQuery({
@@ -274,12 +292,41 @@ function QuarantineAndRuns({
       })}
       {held.length ? (
         <SettingsRow stack label={`Held back or flagged (${String(held.length)})`}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={busy}
+            onClick={() => onProcess([])}
+          >
+            Replace flagged clean tracks now
+          </button>
           <ul className="fork-lines">
-            {held.map((entry) => (
-              <li key={String(numberOf(entry.trackId))}>
-                {`${textOf(entry.mode)} · ${textOf(entry.confidence)} · ${textOf(entry.path) || `track ${String(numberOf(entry.trackId))}`}`}
-              </li>
-            ))}
+            {held.map((entry) => {
+              const trackId = numberOf(entry.trackId);
+              const status = textOf(entry.replacementStatus) || "pending";
+              const detail = textOf(entry.replacementDetail);
+              const retryable =
+                textOf(entry.mode) === "flag" && (status === "failed" || status === "blocked");
+              return (
+                <li key={String(trackId)}>
+                  {`${textOf(entry.mode)} · ${textOf(entry.confidence)} · ${replacementLabel(entry)} · ${textOf(entry.path) || `track ${String(trackId)}`}`}
+                  {detail ? ` — ${detail}` : ""}
+                  {retryable ? (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy}
+                        onClick={() => onProcess([trackId])}
+                      >
+                        Retry replacement
+                      </button>
+                    </>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </SettingsRow>
       ) : null}
@@ -332,7 +379,18 @@ export function CleanVersionPanel() {
     onSuccess: (data) => {
       const result = recordOf(recordOf(data).result);
       setPreview(null);
-      setMessage(`${textOf(result.status)}. ${logLines(result.log).join(" ")}`);
+      const replacements = listOf(recordOf(result.replacements).outcomes).map(recordOf);
+      const replaced = replacements.filter((entry) =>
+        textOf(entry.action).startsWith("replaced"),
+      ).length;
+      const searching = replacements.filter(
+        (entry) => textOf(entry.action) === "searching",
+      ).length;
+      const extra =
+        replacements.length === 0
+          ? ""
+          : ` Replacements: ${String(replaced)} held back (explicit copy already in library), ${String(searching)} explicit searches started.`;
+      setMessage(`${textOf(result.status)}. ${logLines(result.log).join(" ")}${extra}`);
     },
     onSettled: settled,
   });
@@ -359,13 +417,36 @@ export function CleanVersionPanel() {
     setPicks(next);
     runPreview.mutate(next);
   };
-  const failure = runPreview.error ?? apply.error ?? revert.error;
-  const busy = runPreview.isPending || apply.isPending || revert.isPending;
+  const processReplacements = useMutation({
+    mutationFn: (trackIds: number[]) =>
+      parseResponse(cleanApi["process-replacements"].$post({ json: { trackIds } })),
+    onSuccess: (data) => {
+      const result = recordOf(recordOf(data).result);
+      const outcomes = listOf(result.outcomes).map(recordOf);
+      const byAction = new Map<string, number>();
+      for (const outcome of outcomes) {
+        const action = textOf(outcome.action) || "updated";
+        byAction.set(action, (byAction.get(action) ?? 0) + 1);
+      }
+      const summary = [...byAction.entries()]
+        .map(([action, count]) => `${String(count)} ${action}`)
+        .join(", ");
+      setMessage(
+        outcomes.length
+          ? `Replacement pass: ${summary}.`
+          : "Replacement pass: nothing to do (no flagged tracks waiting).",
+      );
+    },
+    onSettled: settled,
+  });
+  const failure = runPreview.error ?? apply.error ?? revert.error ?? processReplacements.error;
+  const busy =
+    runPreview.isPending || apply.isPending || revert.isPending || processReplacements.isPending;
   const quarantineOn = recordOf(clean.fileQuarantine).enabled === true;
   return (
     <SettingsGroup
       title="Clean-version stripping"
-      note="Finds clean, edited, censored and radio-edit copies using titles, Deezer/Spotify/MusicBrainz flags, Beets fields, file advisory tags and explicit/clean pairs. Changing a tick re-runs the preview; apply uses exactly the preview on screen."
+      note="Finds clean, edited, censored and radio-edit copies using titles, Deezer/Spotify/MusicBrainz flags, Beets fields, file advisory tags and explicit/clean pairs. Changing a tick re-runs the preview; apply uses exactly the preview on screen. Flagged tracks start replacing themselves straight away: if the explicit copy is already in your library the clean copy is held back, otherwise an explicit-only download search runs in the background and only swaps the file once a verified explicit copy lands."
     >
       <VersionSettings />
       {quarantineOn ? (
@@ -408,7 +489,11 @@ export function CleanVersionPanel() {
           {apply.isPending ? "Applying…" : "Approve and apply this preview"}
         </button>
       </SettingsActions>
-      <QuarantineAndRuns onRevert={(runId) => revert.mutate(runId)} busy={busy} />
+      <QuarantineAndRuns
+        onRevert={(runId) => revert.mutate(runId)}
+        onProcess={(trackIds) => processReplacements.mutate(trackIds)}
+        busy={busy}
+      />
     </SettingsGroup>
   );
 }

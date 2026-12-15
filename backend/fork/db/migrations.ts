@@ -220,4 +220,17 @@ export const FORK_MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX fork_clean_quarantine_path ON fork_clean_quarantine(path);
   `,
+  // 5: clean-version replacement tracking. Flagged tracks auto-start
+  // replacement in the background (explicit twin held-back, or an
+  // explicit-only download search); these columns record where each
+  // flagged track is in that process so the work is resumable and visible.
+  `
+  ALTER TABLE fork_clean_quarantine ADD COLUMN replacement_status TEXT NOT NULL DEFAULT 'pending';
+  ALTER TABLE fork_clean_quarantine ADD COLUMN replacement_detail TEXT;
+  ALTER TABLE fork_clean_quarantine ADD COLUMN replacement_track_id INTEGER;
+  ALTER TABLE fork_clean_quarantine ADD COLUMN replacement_job_id TEXT;
+  ALTER TABLE fork_clean_quarantine ADD COLUMN replacement_baseline TEXT;
+  ALTER TABLE fork_clean_quarantine ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE fork_clean_quarantine ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

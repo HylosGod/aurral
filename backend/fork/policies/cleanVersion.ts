@@ -97,6 +97,11 @@ export const normalizeArtist = (artist: string | null) =>
     ?.replace(/^the\s+/, "")
     .replace(/[^\p{L}\p{N}]+/gu, "") ?? "";
 
+/** True when a clean-version marker sits in a version group of the title. */
+export function hasCleanMarker(title: string) {
+  return markerSegments(title).some((part) => CLEAN_WORDS.test(part));
+}
+
 function cleanEvidence(track: VersionTrack): Evidence {
   const evidence: Evidence = { strong: [], weak: [] };
   const segment = markerSegments(track.title).find((part) => CLEAN_WORDS.test(part));

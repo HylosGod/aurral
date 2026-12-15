@@ -488,10 +488,13 @@ export function applyCleanVersions(
   forkDb.transaction(() => {
     saveChangeItems(forkDb, run.id, [...items, ...moveItems]);
     const insert = forkDb.prepare(
-      `INSERT INTO fork_clean_quarantine (track_id, path, run_id, mode, reasons_json, confidence, file_moved_to)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO fork_clean_quarantine (track_id, path, run_id, mode, reasons_json, confidence, file_moved_to,
+         replacement_status, replacement_detail, replacement_track_id, replacement_job_id, replacement_baseline, attempts, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 0, unixepoch())
        ON CONFLICT(track_id) DO UPDATE SET path = excluded.path, run_id = excluded.run_id, mode = excluded.mode,
-         reasons_json = excluded.reasons_json, confidence = excluded.confidence, file_moved_to = excluded.file_moved_to`,
+         reasons_json = excluded.reasons_json, confidence = excluded.confidence, file_moved_to = excluded.file_moved_to,
+         replacement_status = 'pending', replacement_detail = NULL, replacement_track_id = NULL,
+         replacement_job_id = NULL, replacement_baseline = NULL, attempts = 0, updated_at = unixepoch()`,
     );
     const sample = Array.isArray(run.sample) ? run.sample : [];
     for (const trackId of ids) {
@@ -577,29 +580,207 @@ export function revertCleanVersions(
 }
 
 export function listQuarantine(forkDb: Database.Database, limit = 200) {
-  return forkDb
-    .prepare<
-      [number],
-      {
-        track_id: number;
-        path: string | null;
-        run_id: number;
-        mode: string;
-        confidence: string;
-        reasons_json: string;
-        file_moved_to: string | null;
-      }
-    >(
-      "SELECT track_id, path, run_id, mode, confidence, reasons_json, file_moved_to FROM fork_clean_quarantine ORDER BY created_at DESC, track_id LIMIT ?",
+  const hasReplacement = hasReplacementColumns(forkDb);
+  const rows = forkDb
+    .prepare<[number], Record<string, unknown>>(
+      `SELECT track_id, path, run_id, mode, confidence, reasons_json, file_moved_to${
+        hasReplacement
+          ? ", replacement_status, replacement_detail, replacement_track_id, replacement_job_id, attempts, updated_at"
+          : ""
+      } FROM fork_clean_quarantine ORDER BY created_at DESC, track_id LIMIT ?`,
     )
-    .all(limit)
+    .all(limit);
+  return rows.map((row) => ({
+    trackId: Number(row.track_id),
+    path: typeof row.path === "string" ? row.path : null,
+    runId: Number(row.run_id),
+    mode: String(row.mode),
+    confidence: String(row.confidence),
+    reasons: strings(JSON.parse(String(row.reasons_json ?? "[]"))),
+    fileMovedTo: typeof row.file_moved_to === "string" ? strings(JSON.parse(row.file_moved_to)) : [],
+    replacementStatus: hasReplacement ? String(row.replacement_status ?? "pending") : "pending",
+    replacementDetail:
+      typeof row.replacement_detail === "string" ? row.replacement_detail : null,
+    replacementTrackId:
+      typeof row.replacement_track_id === "number" ? row.replacement_track_id : null,
+    replacementJobId: typeof row.replacement_job_id === "string" ? row.replacement_job_id : null,
+    attempts: typeof row.attempts === "number" ? row.attempts : 0,
+    replacementUpdatedAt: typeof row.updated_at === "number" ? row.updated_at : 0,
+  }));
+}
+
+// --- Replacement tracking (used by cleanReplacementProcessor) ----------------
+
+export type FlaggedReplacementRow = {
+  trackId: number;
+  path: string | null;
+  runId: number;
+  mode: string;
+  reasons: string[];
+  confidence: string;
+  replacementStatus: string;
+  replacementDetail: string | null;
+  replacementTrackId: number | null;
+  replacementJobId: string | null;
+  replacementBaseline: string | null;
+  attempts: number;
+  updatedAt: number;
+};
+
+const REPLACEMENT_COLUMNS = new Set([
+  "replacement_status",
+  "replacement_detail",
+  "replacement_track_id",
+  "replacement_job_id",
+  "replacement_baseline",
+  "attempts",
+  "updated_at",
+]);
+
+export function hasReplacementColumns(db: Database.Database) {
+  const cols = db
+    .prepare<[], { name: string }>("PRAGMA table_info(fork_clean_quarantine)")
+    .all()
+    .map((row) => row.name);
+  return REPLACEMENT_COLUMNS.has([...cols].find((col) => REPLACEMENT_COLUMNS.has(col)) ?? "");
+}
+
+/** Every quarantined track with its replacement state, oldest track first. */
+export function flaggedReplacementRows(db: Database.Database): FlaggedReplacementRow[] {
+  if (!hasReplacementColumns(db)) return [];
+  return db
+    .prepare<[], Record<string, unknown>>(
+      `SELECT track_id, path, run_id, mode, reasons_json, confidence, replacement_status,
+         replacement_detail, replacement_track_id, replacement_job_id, replacement_baseline,
+         attempts, updated_at FROM fork_clean_quarantine ORDER BY track_id`,
+    )
+    .all()
     .map((row) => ({
-      trackId: row.track_id,
-      path: row.path,
-      runId: row.run_id,
-      mode: row.mode,
-      confidence: row.confidence,
-      reasons: strings(JSON.parse(row.reasons_json)),
-      fileMovedTo: row.file_moved_to ? strings(JSON.parse(row.file_moved_to)) : [],
+      trackId: Number(row.track_id),
+      path: typeof row.path === "string" ? row.path : null,
+      runId: Number(row.run_id),
+      mode: String(row.mode),
+      reasons: strings(JSON.parse(String(row.reasons_json ?? "[]"))),
+      confidence: String(row.confidence),
+      replacementStatus: String(row.replacement_status ?? "pending"),
+      replacementDetail:
+        typeof row.replacement_detail === "string" ? row.replacement_detail : null,
+      replacementTrackId:
+        typeof row.replacement_track_id === "number" ? row.replacement_track_id : null,
+      replacementJobId:
+        typeof row.replacement_job_id === "string" ? row.replacement_job_id : null,
+      replacementBaseline:
+        typeof row.replacement_baseline === "string" ? row.replacement_baseline : null,
+      attempts: typeof row.attempts === "number" ? row.attempts : 0,
+      updatedAt: typeof row.updated_at === "number" ? row.updated_at : 0,
     }));
+}
+
+export type ReplacementStatePatch = {
+  status?: string;
+  detail?: string | null;
+  mode?: string;
+  twinTrackId?: number | null;
+  jobId?: string | null;
+  baseline?: string | null;
+  attempts?: number;
+};
+
+/** Persist one track's replacement progress. No-op before migration 5. */
+export function updateReplacementState(
+  db: Database.Database,
+  trackId: number,
+  patch: ReplacementStatePatch,
+): boolean {
+  if (!hasReplacementColumns(db)) return false;
+  const sets: string[] = ["updated_at = unixepoch()"];
+  const values: unknown[] = [];
+  if (patch.status !== undefined) {
+    sets.push("replacement_status = ?");
+    values.push(patch.status);
+  }
+  if (patch.detail !== undefined) {
+    sets.push("replacement_detail = ?");
+    values.push(patch.detail);
+  }
+  if (patch.mode !== undefined) {
+    sets.push("mode = ?");
+    values.push(patch.mode);
+  }
+  if (patch.twinTrackId !== undefined) {
+    sets.push("replacement_track_id = ?");
+    values.push(patch.twinTrackId);
+  }
+  if (patch.jobId !== undefined) {
+    sets.push("replacement_job_id = ?");
+    values.push(patch.jobId);
+  }
+  if (patch.baseline !== undefined) {
+    sets.push("replacement_baseline = ?");
+    values.push(patch.baseline);
+  }
+  if (patch.attempts !== undefined) {
+    sets.push("attempts = ?");
+    values.push(patch.attempts);
+  }
+  values.push(trackId);
+  const statement = db.prepare(
+    `UPDATE fork_clean_quarantine SET ${sets.join(", ")} WHERE track_id = ?`,
+  ) as unknown as { run: (...params: unknown[]) => unknown };
+  statement.run(...values);
+  return true;
+}
+
+export type TrackFileMove = QuarantineMove & { mediaId: number; trackId: number };
+
+/**
+ * The full "hold back a replaced clean copy" effects in one recorded batch:
+ * files moved into `folder`, playlist rows removed, tracks unmonitored.
+ * Everything is saved under `runId` in a single saveChangeItems call (which
+ * replaces the run's items), so reverting that run undoes all of it. The
+ * caller restores `moves` if a later step fails.
+ */
+export function holdBackAndQuarantine(
+  forkDb: Database.Database,
+  aurralDb: Database.Database,
+  runId: number,
+  trackIds: readonly number[],
+  folder: string,
+  libraryRoot: string | null,
+): { moves: TrackFileMove[]; log: string[] } {
+  const log = logger();
+  const moves = moveFiles(aurralDb, trackIds, folder, libraryRoot, log);
+  const items = rowItems(aurralDb, trackIds, "hide");
+  applyItems(aurralDb, items);
+  const moveItems: ChangeItem[] = moves.map((move) => ({
+    target: "file",
+    targetId: String(move.mediaId),
+    action: "moveFile",
+    before: { path: move.from },
+    after: { path: move.to, folder },
+  }));
+  saveChangeItems(forkDb, runId, [...items, ...moveItems]);
+  return { moves, log: log.entries };
+}
+
+/** Undo a holdBackAndQuarantine file batch (best effort; used when a later step fails). */
+export function restoreTrackFiles(
+  aurralDb: Database.Database,
+  folder: string,
+  moves: readonly TrackFileMove[],
+) {
+  for (const move of moves) {
+    try {
+      restoreFromQuarantine(folder, move);
+      guardedUpdate(
+        aurralDb,
+        "library_media_files",
+        String(move.mediaId),
+        { path: move.to },
+        { path: move.from },
+      );
+    } catch {
+      // Best effort: the move stays recorded under the run, so revert can retry.
+    }
+  }
 }
