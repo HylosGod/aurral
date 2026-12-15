@@ -29,6 +29,7 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Repeat,
   Repeat1,
   ScanSearch,
@@ -72,6 +73,7 @@ import { trackDownloadActionLabel } from "../utils/trackDownloadLabel.ts";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
 import { radioSeedFor } from "../utils/audioQueue";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
+import { SourceReplacePickerContent } from "./SourceReplacePicker";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
 import { buildStaticPlaylistTrackPayload } from "../utils/staticPlaylists.ts";
 
@@ -1572,6 +1574,22 @@ function buildPlayerMenuItems({
             icon: ScanSearch,
             disabled: cleanReplaceBusy,
             onSelect: onCleanReplace,
+          }
+        : null,
+      canCleanReplace && currentTrack.libraryTrackId != null
+        ? {
+            id: "source-replace",
+            label: "Replace from source…",
+            description: "Search one chosen source for a new copy of this track",
+            icon: RefreshCw,
+            submenuContent: ({ closeMenu }: { closeMenu: () => void }) => (
+              <SourceReplacePickerContent
+                trackId={currentTrack.libraryTrackId ?? ""}
+                albumId={currentTrack.libraryAlbumId}
+                trackTitle={currentTrack.title}
+                onClose={closeMenu}
+              />
+            ),
           }
         : null,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,

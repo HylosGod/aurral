@@ -743,6 +743,26 @@ export const markLibraryTrackClean = (
     ),
   );
 
+export const getDownloadSources = (signal?: AbortSignal) =>
+  parseResponse(libraryDownloadsClient.downloads.sources.$get({}, { init: { signal } }));
+
+export const replaceLibraryTrackFromSource = (
+  trackId: string | number,
+  {
+    albumId,
+    source,
+    requireExplicit,
+  }: { albumId?: string | number | null; source: string; requireExplicit?: boolean },
+) =>
+  refreshActiveDownloadsAfter(
+    parseResponse(
+      libraryDownloadsClient.downloads.tracks[":trackId"]["source-replacement"].$post({
+        param: { trackId: encodeURIComponent(trackId) },
+        json: { albumId: albumId ?? null, source, requireExplicit: requireExplicit === true },
+      }),
+    ),
+  );
+
 const fetchDownloadStatus = (ids: string[], signal: AbortSignal | undefined) =>
   parseResponse(
     libraryDownloadsClient.downloads.status.$get(

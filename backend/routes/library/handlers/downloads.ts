@@ -11,12 +11,17 @@ import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { logger } from "../../../services/logger.ts";
 import { requestLibraryTrack } from "../../../services/libraryTrackRequests.ts";
 import { resolveAurralOwnedTrackJob } from "../../../services/libraryTrackResearchService.ts";
-import { planCleanReplacement } from "../../../services/libraryCleanReplacementService.ts";
+import {
+  planCleanReplacement,
+  replaceLibraryTrackFromSource,
+} from "../../../services/libraryCleanReplacementService.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
 import {
   getDownloadSourceNotConfiguredMessage,
+  getEnabledDownloadSources,
   isAnyDownloadSourceConfigured,
+  servesRequest,
 } from "../../../services/downloadSourceService.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { isErrorStatus, isFailure } from "../../shared/errorStatus.ts";
@@ -59,6 +64,12 @@ const text = v.optional(v.nullable(v.string()));
 const count = v.optional(v.nullable(v.number()));
 
 const researchInput = v.object({ albumId: v.optional(v.nullable(id)) });
+
+const sourceReplacementInput = v.object({
+  albumId: v.optional(v.nullable(id)),
+  source: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
+  requireExplicit: v.optional(v.boolean(), false),
+});
 
 const trackInput = v.object({
   artistName: text,
@@ -249,6 +260,71 @@ export default new Hono<AppEnv>()
           asAppError(error)?.message,
         );
         return c.json({ error: "Failed to queue a clean replacement search" }, 500);
+      }
+    },
+  )
+  .get(
+    "/downloads/sources",
+    requireAuth,
+    requirePermission("addAlbum"),
+    (c) =>
+      c.json(
+        {
+          sources: getEnabledDownloadSources()
+            .filter((source) => servesRequest(source, { requestKind: "track" }))
+            .map((source) => ({ id: source.id, label: source.label })),
+        },
+        200,
+      ),
+  )
+  .post(
+    "/downloads/tracks/:trackId/source-replacement",
+    requireAuth,
+    requirePermission("addAlbum"),
+    validate("json", sourceReplacementInput),
+    async (c) => {
+      const { albumId, source, requireExplicit } = c.req.valid("json");
+      if (!isAnyDownloadSourceConfigured()) {
+        const message = getDownloadSourceNotConfiguredMessage();
+        return c.json({ error: message, message }, 400);
+      }
+      try {
+        const result = await replaceLibraryTrackFromSource({
+          trackId: c.req.param("trackId"),
+          albumId,
+          source,
+          requireExplicit,
+        });
+        if (!result.ok) {
+          if (result.reason === "notOwned")
+            return c.json(
+              { error: "Track is not an available Aurral-managed library track" },
+              404,
+            );
+          if (result.reason === "alreadySearching")
+            return c.json({ error: "A search for this track is already running" }, 409);
+          if (result.reason === "invalidSource")
+            return c.json({ error: "Choose a download source" }, 400);
+          return c.json({ error: "Could not queue the replacement search" }, 503);
+        }
+        return c.json(
+          {
+            success: true,
+            queued: true,
+            replacementJobId: result.replacementJobId,
+            source: result.source,
+            requireExplicit: result.requireExplicit,
+            deniedSource: result.denied?.source ?? null,
+          },
+          202,
+        );
+      } catch (error) {
+        logger.error(
+          "library",
+          "Failed to queue a source replacement search",
+          asAppError(error)?.message,
+        );
+        return c.json({ error: "Failed to queue a replacement search" }, 500);
       }
     },
   )

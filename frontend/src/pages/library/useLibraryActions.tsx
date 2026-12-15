@@ -83,6 +83,7 @@ import {
   yearOf,
 } from "../../utils/libraryPageData.ts";
 import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import { SourceReplacePickerContent } from "../../components/SourceReplacePicker";
 import { isAwaitingRelease } from "../../utils/albumStatus.ts";
 import { describeArtistMonitoringChange } from "../../utils/artistMonitoring.ts";
 import { describeMonitoringError, getAlbumMonitoredState } from "../../utils/monitoring.ts";
@@ -1788,6 +1789,19 @@ export function useLibraryActions({
           onSelect: () => handleMarkLibraryTrackClean(track, researchAlbum),
         },
         {
+          id: "research-source",
+          label: "Replace from source…",
+          icon: RefreshCw,
+          submenuContent: ({ closeMenu }) => (
+            <SourceReplacePickerContent
+              trackId={track.id}
+              albumId={researchAlbum.id}
+              trackTitle={track.title}
+              onClose={closeMenu}
+            />
+          ),
+        },
+        {
           id: "research-manual",
           label: "Find a file manually",
           icon: Search,
@@ -1810,6 +1824,19 @@ export function useLibraryActions({
         icon: ScanSearch,
         disabled: researchDisabled,
         onSelect: () => handleMarkLibraryTrackClean(track, researchAlbum),
+      },
+      {
+        id: "research-source",
+        label: "Replace from source…",
+        icon: RefreshCw,
+        submenuContent: ({ closeMenu }) => (
+          <SourceReplacePickerContent
+            trackId={track.id}
+            albumId={researchAlbum.id}
+            trackTitle={track.title}
+            onClose={closeMenu}
+          />
+        ),
       },
     ];
   };
