@@ -154,16 +154,20 @@ function findExplicitTwin(
        WHERE t.id != ?`,
     )
     .all(clean.id);
-  const pool: TwinFacts[] = [];
+  // Same raw title is fine: provider-flag evidence flags one copy clean
+  // while its twin carries the identical plain title. What matters is the
+  // candidate itself carries no clean marker and is not quarantined.
+  const byId = new Map<number, TwinFacts>();
   for (const row of rows) {
     if (quarantined.has(row.id)) continue;
-    if (row.title === clean.title) continue;
     if (hasCleanMarker(row.title)) continue;
     if (normalizeVersionTitle(row.title) !== cleanTitle) continue;
     if (row.duration_ms == null) continue;
     const deltaMs = Math.abs(row.duration_ms - clean.durationMs);
     if (deltaMs > toleranceMs) continue;
-    pool.push({
+    const existing = byId.get(row.id);
+    if (existing && existing.deltaMs <= deltaMs) continue;
+    byId.set(row.id, {
       id: row.id,
       title: row.title,
       artist: row.artist_name,
@@ -175,6 +179,7 @@ function findExplicitTwin(
       deltaMs,
     });
   }
+  const pool = [...byId.values()];
   if (pool.length === 0) return null;
   const cleanArtist = normalizeArtist(clean.artist);
   const sameArtist = pool.filter(

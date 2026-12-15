@@ -251,6 +251,53 @@ test("blocked starts stay blocked until forced; forced retry can start the searc
   assert.equal(row?.attempts, 2);
 });
 
+test("same-title twin: provider-flagged clean copy with identical title still replaces", async () => {
+  const fx = replacementFixture({ withExplicit: false });
+  // Plain-title pair flagged by provider evidence (identical raw titles).
+  const plainCleanPath = join(fx.lib, "Artist/plain-clean.flac");
+  writeFileSync(plainCleanPath, "c");
+  const plainClean = addTrack(fx.aurral, {
+    title: "Plain Song",
+    artist: "Artist",
+    path: plainCleanPath,
+    durationMs: 200_000,
+  });
+  const plainExplicitPath = join(fx.lib, "Artist/plain.flac");
+  writeFileSync(plainExplicitPath, "e");
+  const plainExplicit = addTrack(fx.aurral, {
+    title: "Plain Song",
+    artist: "Artist",
+    path: plainExplicitPath,
+    durationMs: 200_000,
+  });
+  fx.fork
+    .prepare(
+      `INSERT INTO fork_clean_quarantine (track_id, path, run_id, mode, reasons_json, confidence)
+       VALUES (?, ?, 999, 'flag', ?, 'high')`,
+    )
+    .run(
+      plainClean.trackId,
+      plainCleanPath,
+      JSON.stringify([`pairs with explicit/original copy #${plainExplicit.trackId} (Δ 0s)`]),
+    );
+  const pass = await processPendingCleanReplacements({
+    forkDb: fx.fork,
+    aurralDb: fx.aurral,
+    libraryRoot: fx.lib,
+    trackIds: [plainClean.trackId],
+    startReplacement: async () => {
+      throw new Error("same-title twin path must not start downloads");
+    },
+  });
+  assert.deepEqual(
+    pass.outcomes.map((o) => o.action),
+    ["replaced_twin"],
+  );
+  const row = listQuarantine(fx.fork).find((entry) => entry.trackId === plainClean.trackId);
+  assert.equal(row?.replacementTrackId, plainExplicit.trackId);
+  assert.equal(monitored(fx.aurral, plainClean.trackId), 0);
+});
+
 test("explicit markers: radio edits count; a song named Clean does not", () => {
   assert.equal(hasCleanVersionMarker("Money (Clean)"), true);
   assert.equal(hasCleanVersionMarker("Money (Radio Edit)"), true);
