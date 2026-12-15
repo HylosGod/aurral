@@ -270,16 +270,27 @@ test("same-title twin: provider-flagged clean copy with identical title still re
     path: plainExplicitPath,
     durationMs: 200_000,
   });
-  fx.fork
-    .prepare(
-      `INSERT INTO fork_clean_quarantine (track_id, path, run_id, mode, reasons_json, confidence)
-       VALUES (?, ?, 999, 'flag', ?, 'high')`,
-    )
-    .run(
-      plainClean.trackId,
-      plainCleanPath,
-      JSON.stringify([`pairs with explicit/original copy #${plainExplicit.trackId} (Δ 0s)`]),
-    );
+  addBeetsEntry(fx.fork, { path: plainCleanPath, flex: { itunesadvisory: "2" } });
+  addBeetsEntry(fx.fork, { path: plainExplicitPath, flex: { itunesadvisory: "1" } });
+  const preview = await previewCleanVersions(
+    fx.fork,
+    fx.aurral,
+    {
+      action: "flag",
+      includeMedium: false,
+      include: [plainClean.trackId],
+      exclude: [],
+      moveFiles: false,
+    },
+    { reader },
+  );
+  const applied = applyCleanVersions(
+    fx.fork,
+    fx.aurral,
+    { runId: preview.runId, hash: preview.hash },
+    { libraryRoot: fx.lib },
+  );
+  assert.equal(applied.status, "applied");
   const pass = await processPendingCleanReplacements({
     forkDb: fx.fork,
     aurralDb: fx.aurral,
