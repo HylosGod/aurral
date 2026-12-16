@@ -163,6 +163,32 @@ export default new Hono<AppEnv>()
   .get("/release-group/:mbid", cacheFor(3600), async (c) => {
     const mbid = c.req.param("mbid");
     try {
+      if (mbid.startsWith("fork-album-")) {
+        const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+        const db = getForkDb();
+        const a = db.prepare(`SELECT a.*, ar.name as artist_name, ar.fork_id as artist_fork_id FROM fork_albums a JOIN fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(mbid) as any;
+        if (!a) return c.json({ error: "Release not found" }, 404);
+        const cover = a.cover_url ? String(a.cover_url) : null;
+        return c.json({
+          id: mbid,
+          mbid: a.mbid ? String(a.mbid) : mbid,
+          "release-group-mbid": a.mbid ? String(a.mbid) : mbid,
+          title: String(a.title || "Untitled Release"),
+          "primary-type": String(a.primary_type || "Album"),
+          "secondary-types": [],
+          "first-release-date": a.release_date ? String(a.release_date) : null,
+          "release-count": 0,
+          "total-track-count": a.track_count ?? null,
+          "artist-id": String(a.artist_fork_id),
+          "artist-name": String(a.artist_name || "Unknown Artist"),
+          artists: [{ id: String(a.artist_fork_id), name: String(a.artist_name || "Unknown Artist") }],
+          genres: [],
+          labels: [],
+          overview: "",
+          coverUrl: cover,
+          images: cover ? [{ kind: "Cover", url: cover }] : [],
+        }, 200);
+      }
       if (!UUID_REGEX.test(mbid)) {
         return c.json({ error: "Invalid MBID format" }, 400);
       }
@@ -262,6 +288,13 @@ export default new Hono<AppEnv>()
   )
   .get("/release-group/:mbid/editions", noCache, async (c) => {
     const mbid = c.req.param("mbid");
+    if (mbid.startsWith("fork-album-")) {
+      const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+      const db = getForkDb();
+      const a = db.prepare(`SELECT * FROM fork_albums WHERE fork_id=?`).get(mbid) as any;
+      if (!a) return c.json({ editions: [], library: null }, 200);
+      return c.json({ editions: [{ id: mbid, name: "Standard", date: a.release_date ? String(a.release_date) : null, trackCount: a.track_count ?? 0, labels: [] }], library: null }, 200);
+    }
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     try {
       const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
@@ -299,6 +332,22 @@ export default new Hono<AppEnv>()
   })
   .get("/release-group/:mbid/tracks", noCache, validate("query", editionQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    if (mbid.startsWith("fork-album-")) {
+      const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+      const db = getForkDb();
+      const tracks = db.prepare(`SELECT * FROM fork_tracks WHERE album_fork_id=? ORDER BY track_number, title`).all(mbid) as any[];
+      const a = db.prepare(`SELECT a.title as album_title, ar.name as artist_name FROM fork_albums a join fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(mbid) as any;
+      return c.json(tracks.map((t:any, i:number) => ({
+        id: String(t.fork_id || `${mbid}-${i+1}`),
+        title: String(t.title || "Unknown Track"),
+        trackNumber: t.track_number ?? (i+1),
+        discNumber: 1,
+        durationMs: t.duration_ms ?? null,
+        artistName: String(a?.artist_name || ""),
+        albumTitle: String(a?.album_title || ""),
+        recordingMbid: null,
+      })), 200);
+    }
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     const { release } = c.req.valid("query");
     try {
@@ -324,6 +373,7 @@ export default new Hono<AppEnv>()
   })
   .get("/release-group/:mbid/previews", noCache, validate("query", previewsQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    if (mbid.startsWith("fork-album-")) return c.json({ previews: {}, deezerArtistId: null, provider: null, matchedTrackCount: 0, totalTrackCount: 0, cover: null, links: {} }, 200);
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     const query = c.req.valid("query");
     const previews: Record<

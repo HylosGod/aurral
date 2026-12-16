@@ -291,6 +291,7 @@ export default new Hono<AppEnv>()
   })
   .get("/:mbid/archive", cacheFor(300), validate("query", archiveQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    if (mbid.startsWith("fork-artist-")) return c.json({ items: [], page: 1, pageCount: 1, total: 0 }, 200);
     if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
     const {
       page: requestedPage,
@@ -328,6 +329,59 @@ export default new Hono<AppEnv>()
   .get("/:mbid", cacheFor(300), validate("query", detailsQuery), async (c) => {
     try {
       const mbid = c.req.param("mbid");
+      if (mbid.startsWith("fork-artist-")) {
+        const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+        const { loadCatalog } = await import("../../../fork/metadata/fallbackCache.ts");
+        const forkDb = getForkDb();
+        const row = forkDb.prepare("SELECT name FROM fork_artists WHERE fork_id = ?").get(mbid) as { name?: string } | undefined;
+        if (!row?.name) return c.json({ error: "Artist not found" }, 404);
+        // loadCatalog expects artistName; use a direct query by fork id
+        const artistRow = forkDb.prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(mbid) as any;
+        const albumRows = forkDb.prepare("SELECT * FROM fork_albums WHERE artist_fork_id = ? ORDER BY release_date desc, title").all(mbid) as any[];
+        const artistName = String(artistRow?.name || row.name);
+        const imageUrl = artistRow?.image_url ? String(artistRow.image_url) : null;
+        let genres: string[] = [];
+        try { const g = JSON.parse(String(artistRow?.genres_json || "[]")); if (Array.isArray(g)) genres = g.filter((x: any) => typeof x === "string"); } catch {}
+        const releaseGroups = albumRows.map((a: any) => {
+          const cover = a.cover_url ? String(a.cover_url) : null;
+          return {
+            id: String(a.fork_id),
+            mbid: a.mbid ? String(a.mbid) : String(a.fork_id),
+            "release-group-mbid": a.mbid ? String(a.mbid) : String(a.fork_id),
+            title: String(a.title || "Untitled Release"),
+            "primary-type": String(a.primary_type || "Album"),
+            "secondary-types": [],
+            "first-release-date": a.release_date ? String(a.release_date) : null,
+            "release-count": 0,
+            "total-track-count": a.track_count ?? null,
+            "artist-id": mbid,
+            "artist-name": artistName,
+            artists: [{ id: mbid, name: artistName }],
+            images: cover ? [{ kind: "Cover", url: cover }] : [],
+            "in-library": false,
+          };
+        });
+        const payload = {
+          ...buildArtistBase(artistName, mbid),
+          "sort-name": artistRow?.sort_name ? String(artistRow.sort_name) : artistName,
+          disambiguation: "Source: external metadata provider (not in MusicBrainz)",
+          type: "Artist",
+          tags: genres.map((g) => ({ name: g, count: 0 })),
+          genres,
+          images: imageUrl ? [{ type: "image", image: imageUrl, thumbnails: { small: imageUrl, large: imageUrl } }] : [],
+          similar: [],
+          topTracks: [],
+          "release-groups": releaseGroups,
+          "appears-on-release-groups": [],
+          "appears-on-has-more": false,
+          "release-group-count": releaseGroups.length,
+          "release-count": 0,
+          "recording-count": 0,
+          "has-archive": false,
+          "fork-provider-only": true,
+        };
+        return c.json(payload, 200);
+      }
       if (!UUID_REGEX.test(mbid)) {
         logger.warn("api", "Invalid MBID format", { mbid });
         return c.json(invalidMbid(mbid), 400);
