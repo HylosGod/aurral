@@ -20,6 +20,7 @@ import {
   readReleaseManifest,
   RELEASE_WAIT_SECONDS,
 } from "../releaseResolver.ts";
+import { automatedReleaseBlockReason } from "../releaseTypeGate.ts";
 import { indexUnmonitoredJobs } from "../unmonitoredJobs.ts";
 import {
   repairOrphanedPlaylistTrackPaths,
@@ -732,6 +733,13 @@ export class DownloadWorker {
     }
     if (!unreachable && !metadataUnreachable) this._endReleaseWaits(job);
     if (this.getWorkerSettings().paused) return;
+    const releaseBlock = automatedReleaseBlockReason(job, release);
+    if (releaseBlock) {
+      downloadTracker.setFailed(job.id, releaseBlock);
+      recordTrackJobFailed(job, releaseBlock);
+      await this.checkPlaylistComplete(job.playlistType);
+      return;
+    }
     if (!downloadTracker.enqueueDownloadPipeline(job.id, { release })) {
       throw new Error("Failed to enqueue the download pipeline");
     }
@@ -821,6 +829,12 @@ export class DownloadWorker {
     const { manifest: release } = await readReleaseManifest(current.albumMbid, current.releaseMbid);
     this._assertJobCanContinue(job, runGeneration);
     if (this.getWorkerSettings().paused) return;
+    const releaseBlock = automatedReleaseBlockReason(current, release);
+    if (releaseBlock) {
+      downloadTracker.setFailed(job.id, releaseBlock);
+      recordTrackJobFailed(job, releaseBlock);
+      return;
+    }
     if (downloadTracker.enqueueDownloadPipeline(job.id, { release })) return;
     if (
       downloadTracker.getJob(job.id)?.status !== "pending" ||

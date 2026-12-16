@@ -604,6 +604,33 @@ async function finishAlbumInternal(
   );
   if (!ctx.canChangeJobs()) return { status: "skipped" };
 
+  // A soundtrack assembled from recordings already in the library becomes a
+  // playlist of those copies instead of a separately downloaded album.
+  try {
+    const meta = readJsonRecord(liveAlbumMetaStmt.get(album.identityKey)?.metadata_json);
+    const secondaryTypes = Array.isArray(meta?.secondaryTypes) ? meta.secondaryTypes : [];
+    const isSoundtrack = secondaryTypes.some(
+      (type) => String(type).toLowerCase() === "soundtrack",
+    );
+    if (isSoundtrack && albumTracks.length > 0 && albumTracks.every((track) => track.available)) {
+      const { createSoundtrackPlaylistIfAbsent } = await import(
+        "../playlists/soundtrackPlaylist.ts"
+      );
+      await createSoundtrackPlaylistIfAbsent({
+        name: mappedAlbum.title,
+        tracks: albumTracks.map((track) => ({
+          libraryTrackId: track.id,
+          trackName: track.title,
+          artistName: track.artistName,
+          trackMbid: track.mbid,
+          albumName: mappedAlbum.title,
+        })),
+      });
+    }
+  } catch {
+    // Playlist conversion is best-effort; the album finish proceeds either way.
+  }
+
   const queued = await queueMissingTracks(album, missingTracks, ctx);
   if (!queued) return { status: "skipped" };
 

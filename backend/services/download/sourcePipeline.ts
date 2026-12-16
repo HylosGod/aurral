@@ -294,6 +294,19 @@ async function handleAlbumSearch(
   if (!job || job.status === "failed" || job.status === "done") return null;
   startSearch(job, source);
   const release = await attemptRelease(payload, job);
+  if (release && !payload.manualSelection && !job.manualReplacementSearch) {
+    const { trySoundtrackPlaylistConversion } = await import(
+      "../playlists/soundtrackPlaylist.ts"
+    );
+    if (
+      await trySoundtrackPlaylistConversion({
+        job,
+        groupJobs: albumGrabJobs(payload),
+        manifest: release,
+      })
+    )
+      return null;
+  }
   const denied = deniedAlbumSources([job, ...albumGrabJobs(payload)], source.id);
   let results: AlbumResult[];
   try {

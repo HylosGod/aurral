@@ -271,6 +271,7 @@ export function toReleaseManifest(
     ...(groupTitle && { groupTitle }),
     artistNames,
     compilation,
+    type: text(group.type) || null,
     secondaryTypes: unique(group.secondaryTypes || []),
     tracks: tracks.map((track, index) => ({
       title: track.title,
