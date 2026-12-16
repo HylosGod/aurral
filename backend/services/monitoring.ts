@@ -51,7 +51,8 @@ export const FACTORY_MONITOR_RULES: MonitorRules = Object.freeze({
   newReleases: true,
   types: Object.freeze(["album", "ep"]),
   extraTypes: Object.freeze([]),
-  edition: "standard",
+  // Default to expanded/deluxe when available; manual explicit picks still win.
+  edition: "expanded",
   topTracks: 0,
 });
 
