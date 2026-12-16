@@ -719,9 +719,12 @@ export class DownloadWorker {
       throw new Error(getDownloadSourceNotConfiguredMessage());
     }
     if (!this._isJobPipelineActive(job)) return;
-    const { manifest: release, unreachable } = downloadTracker.startsWithQuickSearch(job)
-      ? {}
-      : await readReleaseManifest(job.albumMbid, job.releaseMbid);
+    // Quick-search jobs still need their release classified when they carry
+    // a group, or the release-type gate below would see no manifest at all.
+    const { manifest: release, unreachable } =
+      downloadTracker.startsWithQuickSearch(job) && !job.albumMbid
+        ? {}
+        : await readReleaseManifest(job.albumMbid, job.releaseMbid);
     this._assertJobCanContinue(job, runGeneration);
     if (
       unreachable &&

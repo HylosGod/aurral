@@ -30,6 +30,7 @@ import { logger } from "../logger.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { recordAlbumGrabQueued, recordAlbumTrackState } from "../albumGrabActivity.ts";
+import { releaseBlockForAutomated } from "../releaseTypeGate.ts";
 import { mapRequest, type ReleaseManifest } from "../releaseManifest.ts";
 import { classifyAudioQuality } from "../qualityProfileModel.ts";
 import { lenient } from "../../db/helpers/storedSchemas.ts";
@@ -1617,6 +1618,15 @@ export class DownloadTracker {
     const { members, places } = this._releaseMembers(job, release);
     if (members.length === 0 || !release) {
       this._noteTrackSearch(job, release);
+      return null;
+    }
+    const blockReason = releaseBlockForAutomated(
+      job,
+      downloadCause(job)?.kind ?? null,
+      release,
+    );
+    if (blockReason) {
+      this.setFailed(job.id, blockReason);
       return null;
     }
     const attempt = { ...payload };

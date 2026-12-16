@@ -5,6 +5,7 @@ import { test } from "vite-plus/test";
 import type { MonitorRules } from "../../backend/services/monitoring.ts";
 import {
   isAutomatedGrabJob,
+  releaseBlockForAutomated,
   releaseTypeBlockReason,
 } from "../../backend/services/releaseTypeGate.ts";
 
@@ -70,4 +71,26 @@ test("automated predicate: only automated causes, never manual paths", () => {
   );
   assert.equal(isAutomatedGrabJob({ causeKind: "playlist", manualSelection: true }), false);
   assert.equal(isAutomatedGrabJob({ causeKind: "upgrade", albumResearch: true }), false);
+});
+
+test("automated gate combines cause, classification and rules", () => {
+  const job = { albumMbid: "group-1", artistMbid: null, manualReplacementSearch: false };
+  const compilationManifest = {
+    type: "Album",
+    secondaryTypes: ["Compilation"],
+  } as Parameters<typeof releaseBlockForAutomated>[2];
+  assert.match(
+    releaseBlockForAutomated(job, "playlist", compilationManifest) ?? "",
+    /Compilation.*not downloaded automatically/,
+  );
+  assert.equal(releaseBlockForAutomated(job, "request", compilationManifest), null);
+  assert.equal(
+    releaseBlockForAutomated(
+      job,
+      "playlist",
+      { type: "Album", secondaryTypes: [] } as Parameters<typeof releaseBlockForAutomated>[2],
+    ),
+    null,
+  );
+  assert.equal(releaseBlockForAutomated({ ...job, albumMbid: null }, "playlist", compilationManifest), null);
 });

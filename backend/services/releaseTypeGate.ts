@@ -113,6 +113,23 @@ export function effectiveRulesForJob(job: Pick<DownloadJob, "artistMbid">): Moni
   return getMonitoringDefaults().rules;
 }
 
+/** Core gate with an explicit cause kind (for callers that already have it). */
+export function releaseBlockForAutomated(
+  job: Pick<DownloadJob, "albumMbid" | "artistMbid" | "manualReplacementSearch">,
+  causeKind: string | null | undefined,
+  manifest: ReleaseManifest | null | undefined,
+): string | null {
+  if (!job.albumMbid) return null;
+  if (
+    !isAutomatedGrabJob({
+      causeKind,
+      manualReplacementSearch: job.manualReplacementSearch === true,
+    })
+  )
+    return null;
+  return releaseTypeBlockReason(classifyJobRelease(job, manifest), effectiveRulesForJob(job));
+}
+
 /**
  * The block reason for an automated job whose requested release is outside
  * the effective rules, or null when the job may proceed (including every
@@ -122,13 +139,5 @@ export function automatedReleaseBlockReason(
   job: DownloadJob,
   manifest: ReleaseManifest | null | undefined,
 ): string | null {
-  if (!job.albumMbid) return null;
-  if (
-    !isAutomatedGrabJob({
-      causeKind: downloadCause(job)?.kind ?? null,
-      manualReplacementSearch: job.manualReplacementSearch === true,
-    })
-  )
-    return null;
-  return releaseTypeBlockReason(classifyJobRelease(job, manifest), effectiveRulesForJob(job));
+  return releaseBlockForAutomated(job, downloadCause(job)?.kind ?? null, manifest);
 }
