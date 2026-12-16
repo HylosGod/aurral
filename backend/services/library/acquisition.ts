@@ -43,6 +43,7 @@ import { getLibraryForTrackIds, invalidateLibraryQueryCache } from "../libraryQu
 import { scheduleLibraryScan } from "../libraryScanWorker.ts";
 import { logger } from "../logger.ts";
 import { clearAlbumMonitoringExclusion } from "../monitoringStore.ts";
+import { readReleaseManifest } from "../releaseResolver.ts";
 import type { NormalizedAlbum, NormalizedRelease } from "../providers/metadataMappers.ts";
 import {
   getAlbumByMbid as getMetadataAlbumByMbid,
@@ -608,10 +609,19 @@ async function finishAlbumInternal(
   // playlist of those copies instead of a separately downloaded album.
   try {
     const meta = readJsonRecord(liveAlbumMetaStmt.get(album.identityKey)?.metadata_json);
-    const secondaryTypes = Array.isArray(meta?.secondaryTypes) ? meta.secondaryTypes : [];
-    const isSoundtrack = secondaryTypes.some(
+    const storedTypes = Array.isArray(meta?.secondaryTypes) ? meta.secondaryTypes : [];
+    let isSoundtrack = storedTypes.some(
       (type) => String(type).toLowerCase() === "soundtrack",
     );
+    if (!isSoundtrack) {
+      const { manifest } = await readReleaseManifest(
+        album.releaseGroupMbid || album.mbid,
+        null,
+      );
+      isSoundtrack = (manifest?.secondaryTypes ?? []).some(
+        (type) => String(type).toLowerCase() === "soundtrack",
+      );
+    }
     if (isSoundtrack && albumTracks.length > 0 && albumTracks.every((track) => track.available)) {
       const { createSoundtrackPlaylistIfAbsent } = await import(
         "../playlists/soundtrackPlaylist.ts"
