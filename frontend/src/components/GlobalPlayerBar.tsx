@@ -215,18 +215,29 @@ function PlayerMetaLink({ label, path }: { label: string; path: string }) {
  * Every artist in a combined credit links to its own page (the main artist to
  * its artist page, the rest to a search for their name).
  */
-function PlayerArtistLinks({ label, primaryPath }: { label: string; primaryPath: string }) {
-  const parts = artistCreditParts(label);
+function PlayerArtistLinks({
+  label,
+  primaryPath,
+  artistMbids,
+}: {
+  label: string;
+  primaryPath: string;
+  artistMbids?: string[];
+}) {
+  const parts = artistCreditParts(label, artistMbids?.length ?? 0);
   if (parts.length <= 1) return <PlayerMetaLink label={label} path={primaryPath} />;
+  const pathFor = (index: number) => {
+    const mbid = String(artistMbids?.[index] ?? "").trim();
+    if (mbid) return `/artist/${encodeURIComponent(mbid)}`;
+    if (index === 0 && primaryPath) return primaryPath;
+    return `/search?q=${encodeURIComponent(parts[index] ?? "")}`;
+  };
   return (
     <>
       {parts.map((part, index) => (
         <span key={`${part}-${index}`}>
           {index > 0 ? ", " : null}
-          <Link
-            to={index === 0 && primaryPath ? primaryPath : `/search?q=${encodeURIComponent(part)}`}
-            className="global-player__link"
-          >
+          <Link to={pathFor(index)} className="global-player__link">
             {part}
           </Link>
         </span>
@@ -481,6 +492,7 @@ function buildTrackMeta(currentTrack: QueueTrack) {
     artistLabel,
     albumLabel,
     artistPath,
+    artistMbids: (currentTrack.artistMbids ?? []).map((mbid) => String(mbid)),
     albumLink,
     savePayload,
     playlistPayload,
@@ -661,7 +673,7 @@ function NowPlayingSheetMeta({
       ) : null}
       {artistLabel || albumLabel ? (
         <p className="now-playing__subtitle">
-          <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} />
+          <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={artistMbids} />
           {artistLabel && albumLabel ? " · " : null}
           <PlayerMetaLink label={albumLabel} path={albumLink} />
         </p>
@@ -1138,7 +1150,7 @@ function DesktopPlayerTrackInfo({
         </div>
         {artistLabel || albumLabel ? (
           <span className="global-player__subtitle">
-            <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} />
+            <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={artistMbids} />
             {artistLabel && albumLabel ? " · " : null}
             <PlayerMetaLink label={albumLabel} path={albumLink} />
           </span>

@@ -12,6 +12,7 @@ import { useStartRadio } from "../hooks/useQueueTrackActions";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction";
 import { useTrackLyrics } from "./PlayerLyrics";
 import { radioSeedFor, type QueueEntry } from "../utils/audioQueue";
+import { artistCreditParts } from "../utils/artistCreditParts.ts";
 import { artistsClient } from "../utils/api/clients/artists";
 import {
   extractYoutubeChannelId,
@@ -65,8 +66,37 @@ function NowPlayingArtwork({ src }: { src?: string | null }) {
   );
 }
 
-function TrackArtistLabel({ label, path }: { label: string; path: string }) {
+function TrackArtistLabel({
+  label,
+  path,
+  artistMbids,
+}: {
+  label: string;
+  path: string;
+  artistMbids?: string[];
+}) {
+  const parts = artistCreditParts(label, artistMbids?.length ?? 0);
   if (!label) return null;
+  if (parts.length > 1) {
+    const pathFor = (index: number) => {
+      const mbid = String(artistMbids?.[index] ?? "").trim();
+      if (mbid) return `/artist/${encodeURIComponent(mbid)}`;
+      if (index === 0 && path) return path;
+      return `/search?q=${encodeURIComponent(parts[index] ?? "")}`;
+    };
+    return (
+      <>
+        {parts.map((part, index) => (
+          <span key={`${part}-${index}`}>
+            {index > 0 ? ", " : null}
+            <Link to={pathFor(index)} className="player-now__track-artist">
+              {part}
+            </Link>
+          </span>
+        ))}
+      </>
+    );
+  }
   if (path) {
     return (
       <Link to={path} className="player-now__track-artist">
@@ -103,7 +133,11 @@ function TrackHero({
               {track.title || "Track"}
             </PlayerOriginLink>
           </h2>
-          <TrackArtistLabel label={artistLabel} path={artistPath} />
+          <TrackArtistLabel
+            label={artistLabel}
+            path={artistPath}
+            artistMbids={(track.artistMbids ?? []).map((mbid) => String(mbid))}
+          />
         </div>
         <div className="player-now__track-icons">
           {favorite ? (

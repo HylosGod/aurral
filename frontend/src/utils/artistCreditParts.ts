@@ -3,20 +3,18 @@
 //
 //   "Jack Harlow Feat. DaBaby, Tory Lanez & Lil Wayne"
 //     -> ["Jack Harlow", "DaBaby", "Tory Lanez", "Lil Wayne"]
+//   "Metro Boomin, A$AP Rocky & Roisee" (3 artist MBIDs on the file)
+//     -> ["Metro Boomin", "A$AP Rocky", "Roisee"]
 //
-// The main artist is only split on explicit joiners, so "Earth, Wind & Fire"
-// or "Simon & Garfunkel" stay whole. The featured tail is a list, so commas,
-// "&" and "and" separate names there.
+// Ambiguous separators (commas, "&") only split when the track's own artist
+// MBID list confirms the count, so "Earth, Wind & Fire" or "Tyler, The
+// Creator" stay whole. feat./ft./with/; always split.
 
 const EXPLICIT_JOINER = /\s*(?:;|\s+(?:feat\.?|ft\.?|featuring|with)\s+)\s*/i;
 const FEATURED_LIST = /\s*(?:,|&|\+|\/|\band\b|\bx\b|×)\s*/i;
+const FULL_LIST = /\s*(?:,|;|&|\+|·|\/|\band\b|\bx\b|×|\s+(?:feat\.?|ft\.?|featuring|with)\s+)\s*/i;
 
-export function artistCreditParts(label: string | null | undefined): string[] {
-  const value = String(label ?? "").trim();
-  if (!value) return [];
-  const [lead, ...featuredChunks] = value.split(EXPLICIT_JOINER);
-  const parts = [String(lead ?? "").trim()];
-  for (const chunk of featuredChunks) parts.push(...chunk.split(FEATURED_LIST));
+const unique = (parts: string[]) => {
   const seen = new Set<string>();
   return parts
     .map((part) => part.trim())
@@ -26,4 +24,21 @@ export function artistCreditParts(label: string | null | undefined): string[] {
       seen.add(key);
       return true;
     });
+};
+
+export function artistCreditParts(
+  label: string | null | undefined,
+  artistMbidCount = 0,
+): string[] {
+  const value = String(label ?? "").trim();
+  if (!value) return [];
+  // Trust commas and "&" only when the file's MBIDs agree with the split.
+  if (artistMbidCount >= 2) {
+    const all = unique(value.split(FULL_LIST));
+    if (all.length === artistMbidCount) return all;
+  }
+  const [lead, ...featuredChunks] = value.split(EXPLICIT_JOINER);
+  const parts = [String(lead ?? "")];
+  for (const chunk of featuredChunks) parts.push(...chunk.split(FEATURED_LIST));
+  return unique(parts);
 }
