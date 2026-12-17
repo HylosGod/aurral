@@ -334,11 +334,13 @@ function resolveRecordArtistInfo(
       : multiAlbumArtistNames[0] || leadName || fallbackName;
   const leadArtistNameResolved = primaryMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
   // Credit every named artist the library already knows, so "Appears on"
-  // finds features such as INDUSTRY BABY under Jack Harlow.
+  // finds features such as INDUSTRY BABY under Jack Harlow. One name means no
+  // feature, so the name lookup (a table scan) is skipped.
   const creditedNames = [...artistNames(common.albumArtists), ...artistNames(common.artists)];
-  const featuredMbids = libraryArtistMbidsByNames(creditedNames).filter(
-    (mbid) => !primaryMbids.includes(mbid),
-  );
+  const featuredMbids =
+    creditedNames.length > 1
+      ? libraryArtistMbidsByNames(creditedNames).filter((mbid) => !primaryMbids.includes(mbid))
+      : [];
   return {
     artistMbids: [...primaryMbids, ...featuredMbids],
     artistMbid,

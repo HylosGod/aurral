@@ -1,3 +1,4 @@
+import { matchesArtistCredit } from "../../../../lib/artistCredit.ts";
 import { normalizeTrackTitle } from "../album/mergeAlbumTracks.ts";
 import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../../utils/audioQueue.ts";
 import type { ArtistPreviewTrack } from "./hooks/usePreviewPlayer.ts";
@@ -23,24 +24,6 @@ const titleKey = (value: string | null | undefined) =>
   String(value || "")
     .trim()
     .toLowerCase();
-
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-const CREDIT_BEFORE =
-  "(?:^|[;,/\\0(]\\s*|\\s+(?:&|and|feat\\.?|ft\\.?|featuring|with|vs\\.?|x|×)\\s+)";
-const CREDIT_AFTER =
-  "(?:$|\\s*[;,/\\0)]|\\s+(?:&|and|feat\\.?|ft\\.?|featuring|with|vs\\.?|x|×)\\s+)";
-
-const matchesArtistCredit = (
-  credit: string | null | undefined,
-  artistName: string | null | undefined,
-) => {
-  const needle = String(artistName || "").trim();
-  const haystack = String(credit || "").trim();
-  if (!needle || !haystack) return false;
-  if (haystack.toLowerCase() === needle.toLowerCase()) return true;
-  return new RegExp(`${CREDIT_BEFORE}${escapeRegExp(needle)}${CREDIT_AFTER}`, "i").test(haystack);
-};
 
 const isOwnedByArtist = (owned: OwnedTrack, artistMbid: string, artistName: string) => {
   if (artistMbid && normalizeId(owned.artistMbid) === artistMbid) return true;

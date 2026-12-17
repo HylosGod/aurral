@@ -22,7 +22,7 @@ import {
   type LibraryAlbum,
   type LibraryArtist,
 } from "../../utils/libraryPageData.ts";
-import { containedSingleAlbumIds } from "../../utils/containedSingles.ts";
+import { containedSingleAlbumIds, isSingleLike } from "../../utils/containedSingles.ts";
 import {
   LIBRARY_SOURCE,
   type LibraryActions,
@@ -37,8 +37,6 @@ type RenderAlbumCard = (album: LibraryAlbum, options?: AlbumCardOptions) => Reac
 const MOST_PLAYED = 10;
 
 const count = (total: number, unit: string) => `${total} ${unit}${total === 1 ? "" : "s"}`;
-
-const isSingle = (album: LibraryAlbum) => ["Single", "EP"].includes(releaseTypeOf(album) ?? "");
 
 function ReleaseSection({
   title,
@@ -186,10 +184,10 @@ function buildArtistSections(
     : albums
         .filter((album) => String(album.artistId) !== String(artist.id))
         .sort(newestReleaseFirst);
-  const releases = owned.filter((album) => !isSingle(album));
+  const releases = owned.filter((album) => !isSingleLike(album));
   const sections = [
     { title: "Albums", albums: releases, showArtist: false },
-    { title: "Singles and EPs", albums: owned.filter(isSingle), showArtist: false },
+    { title: "Singles and EPs", albums: owned.filter(isSingleLike), showArtist: false },
     { title: "Appears on", albums: appearsOn, showArtist: true },
   ].filter((section) => section.albums.length);
   return { owned, releases, sections };

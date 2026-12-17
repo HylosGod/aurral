@@ -15,6 +15,9 @@ import { ProviderNotConfiguredError } from "./types.ts";
 
 export type SettingsReader = (providerId: string) => ProviderSettings | null;
 
+/** Upper bound for one provider call; a stuck provider is reported, not awaited. */
+const PROVIDER_CALL_TIMEOUT_MS = 30_000;
+
 export type ProviderOutcome<T> =
   | { providerId: string; ok: true; value: T }
   | { providerId: string; ok: false; error: string };
@@ -99,16 +102,27 @@ export class ProviderRegistry {
   async queryAll<T>(
     capability: ProviderCapability,
     call: (provider: MetadataProvider, ctx: ProviderContext) => Promise<T>,
-    { signal, exclude }: { signal?: AbortSignal; exclude?: string[] } = {},
+    {
+      signal,
+      exclude,
+      timeoutMs = PROVIDER_CALL_TIMEOUT_MS,
+    }: { signal?: AbortSignal; exclude?: string[]; timeoutMs?: number } = {},
   ): Promise<ProviderOutcome<T>[]> {
     const active = this.active(capability, { exclude });
     return Promise.all(
       active.map(async ({ provider, settings }): Promise<ProviderOutcome<T>> => {
         const providerId = provider.id;
+        // A provider that never settles must not hold the whole lookup open.
+        const bounded = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
+        const providerSignal = signal
+          ? bounded
+            ? AbortSignal.any([signal, bounded])
+            : signal
+          : (bounded ?? undefined);
         try {
           const missing = this.missingCredentials(provider, settings);
           if (missing.length) throw new ProviderNotConfiguredError(providerId, missing);
-          return { providerId, ok: true, value: await call(provider, { settings, signal }) };
+          return { providerId, ok: true, value: await call(provider, { settings, signal: providerSignal }) };
         } catch (error) {
           return { providerId, ok: false, error: errorMessage(error) };
         }

@@ -226,7 +226,11 @@ export async function resolveAlbumDetails(
     recordProviderSuccess(outcome.providerId);
     const candidate = outcome.value;
     if (!candidate || !candidate.title) continue;
-    if (albums.length > 0 && !isSameAlbum(candidate, albums[0]!, sources)) continue;
+    // Same album as ANY accepted answer: one provider's odd title must not
+    // exclude the others.
+    if (albums.length > 0 && !albums.some((known) => isSameAlbum(candidate, known, sources))) {
+      continue;
+    }
     albums.push(candidate);
     usedProviders.push(outcome.providerId);
   }

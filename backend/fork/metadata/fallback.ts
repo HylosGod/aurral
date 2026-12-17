@@ -182,7 +182,9 @@ export async function resolveProviderCatalog(
   if (cacheDb && albums.length > 0) {
     forkId = saveCatalog(cacheDb, artist, albums, artistMbid ? "emptyCatalog" : "missingArtist");
     // Never let this cache short-circuit resolveArtistCatalog's MB-first flow.
-    cacheDb.prepare("UPDATE fork_artists SET refreshed_at = 0 WHERE fork_id = ?").run(forkId);
+    cacheDb
+      .prepare("UPDATE fork_artists SET refreshed_at = 0 WHERE fork_id = ? AND refreshed_at != 0")
+      .run(forkId);
   } else {
     const { artistForkId } = await import("./fallbackCache.ts");
     forkId = artistForkId(artist.name);

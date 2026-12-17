@@ -10,7 +10,8 @@
 // MBID list confirms the count, so "Earth, Wind & Fire" or "Tyler, The
 // Creator" stay whole. feat./ft./with/; always split.
 
-const EXPLICIT_JOINER = /\s*(?:;|\s+(?:feat\.?|ft\.?|featuring|with)\s+)\s*/i;
+import { EXPLICIT_CREDIT_JOINER } from "../../../lib/artistCredit.ts";
+
 const FEATURED_LIST = /\s*(?:,|&|\+|\/|\band\b|\bx\b|×)\s*/i;
 const FULL_LIST = /\s*(?:,|;|&|\+|·|\/|\band\b|\bx\b|×|\s+(?:feat\.?|ft\.?|featuring|with)\s+)\s*/i;
 
@@ -37,7 +38,7 @@ export function artistCreditParts(
     const all = unique(value.split(FULL_LIST));
     if (all.length === artistMbidCount) return all;
   }
-  const [lead, ...featuredChunks] = value.split(EXPLICIT_JOINER);
+  const [lead, ...featuredChunks] = value.split(EXPLICIT_CREDIT_JOINER);
   const parts = [String(lead ?? "")];
   for (const chunk of featuredChunks) parts.push(...chunk.split(FEATURED_LIST));
   const conservative = unique(parts);

@@ -38,28 +38,8 @@ export default new Hono<AppEnv>()
         )
         .get(mbid) as { external_id?: string } | undefined;
       if (!row?.name) return c.json({ artists: [] }, 200);
-      const [{ deezerGetRelatedArtists }, { searchArtists }] = await Promise.all([
-        import("../../../services/apiClients/deezer.ts"),
-        import("../../../services/providers/metadataProvider.ts"),
-      ]);
-      const related = deezer?.external_id
-        ? (await deezerGetRelatedArtists(deezer.external_id, { limit })).slice(0, limit)
-        : [];
-      const resolved = await Promise.all(
-        related.map(async (entry) => {
-          const found = await searchArtists(entry.name, { limit: 3 }).catch(() => ({
-            items: [],
-          }));
-          const match =
-            found.items.find(
-              (candidate) => candidate.name.toLowerCase() === entry.name.toLowerCase(),
-            ) ?? found.items[0];
-          return match
-            ? { id: match.id, name: match.name, image: entry.image ?? null, match: 75 }
-            : null;
-        }),
-      );
-      return c.json({ artists: resolved.flatMap((entry) => (entry ? [entry] : [])) }, 200);
+      const { resolveSimilarArtists } = await import("../../../fork/metadata/artistExtras.ts");
+      return c.json({ artists: await resolveSimilarArtists(deezer?.external_id, limit) }, 200);
     }
     if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
 
