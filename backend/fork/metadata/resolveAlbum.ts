@@ -38,13 +38,20 @@ type Options = {
 /** Words that mark an edition rather than a different album. */
 const EDITION_WORDS =
   /\b(deluxe|expanded|bonus|anniversary|special|limited|remaster(?:ed)?|reissue|explicit|clean|instrumental|edition|version)\b/gi;
+const EDITION_WORD =
+  /\b(deluxe|expanded|bonus|anniversary|special|limited|remaster(?:ed)?|reissue|explicit|clean|instrumental|edition|version)\b/i;
 
 export const canonicalAlbumTitle = (title: string | null | undefined) =>
   mergeKey(
     String(title ?? "")
-      // "That's" and "Thats" are the same album.
+      // "That's" and "Thas" are the same album.
       .replace(/['’`]/g, "")
-      .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+      // The artist is matched separately: a featured credit in the title does
+      // not make a different release.
+      .replace(/\s*[([-]?\s*(?:feat\.?|ft\.?|featuring)\s+[^)\]]*[)\]]?/gi, " ")
+      // Only edition suffixes collapse: "(Remix)", "(Live)" or "(Acoustic)"
+      // are different releases, not duplicates.
+      .replace(/[([][^)\]]*[)\]]/g, (group) => (EDITION_WORD.test(group) ? " " : group))
       .replace(EDITION_WORDS, " "),
   );
 
