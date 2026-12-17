@@ -78,6 +78,84 @@ function compareArchiveAlbums(
   return (dir === "asc" ? order : -order) || titleOrder || left.id.localeCompare(right.id);
 }
 
+type ReleaseGroupEntry = ReturnType<typeof toArtistReleaseGroup>;
+
+/**
+ * Releases only the fork's metadata providers know (Deezer, Discogs, Spotify,
+ * Beets...), as release-group entries. They open the same album page through
+ * their fork album ID.
+ */
+async function providerReleaseGroups(
+  artistName: string,
+  artistMbid: string,
+  signal?: AbortSignal,
+): Promise<ReleaseGroupEntry[]> {
+  const [{ createProviderRegistry }, { resolveProviderCatalog }, { albumForkId }] =
+    await Promise.all([
+      import("../../../fork/metadata/index.ts"),
+      import("../../../fork/metadata/fallback.ts"),
+      import("../../../fork/metadata/fallbackCache.ts"),
+    ]);
+  const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+  const catalog = await resolveProviderCatalog(createProviderRegistry(), {
+    artistName,
+    artistMbid,
+    cacheDb: getForkDb(),
+    signal,
+  });
+  return catalog.albums.map((album) => ({
+    id: albumForkId(catalog.forkId, album),
+    title: album.title || "",
+    "first-release-date": album.releaseDate || null,
+    "primary-type": album.primaryType || "Album",
+    "secondary-types": [] as string[],
+    typeKnown: true,
+    rating: null,
+    listenerCount: null,
+    coverUrl: album.coverUrl ?? null,
+    "artist-credit": [
+      { name: artistName, artist: { id: artistMbid, name: artistName } },
+    ],
+    "fork-provider-only": true,
+  }));
+}
+
+/**
+ * Funnel every source together: MusicBrainz entries stay first and richer,
+ * provider-only releases are appended once (same album title = same entry,
+ * edition suffixes ignored).
+ */
+async function mergeProviderReleaseGroups(
+  entries: ReleaseGroupEntry[],
+  {
+    artistName,
+    artistMbid,
+    signal,
+  }: { artistName: string; artistMbid: string | null; signal?: AbortSignal },
+): Promise<ReleaseGroupEntry[]> {
+  if (!artistName || !artistMbid) return entries;
+  const { canonicalAlbumTitle } = await import("../../../fork/metadata/resolveAlbum.ts");
+  const extras = await providerReleaseGroups(artistName, artistMbid, signal).catch(
+    (error: unknown) => {
+      logger.warn("artists", "Provider catalogue merge failed", {
+        artistMbid,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return [] as ReleaseGroupEntry[];
+    },
+  );
+  if (!extras.length) return entries;
+  const known = new Set(entries.map((entry) => canonicalAlbumTitle(entry.title)));
+  const merged = [...entries];
+  for (const extra of extras) {
+    const key = canonicalAlbumTitle(extra.title);
+    if (!key || known.has(key)) continue;
+    known.add(key);
+    merged.push(extra);
+  }
+  return merged;
+}
+
 function buildReleaseGroupsForArtist(
   metadataArtist: Awaited<ReturnType<typeof getArtistByMbid>> | null,
   name: string,
@@ -109,6 +187,7 @@ async function loadArtistDetails(
     discographyOnly,
     selectedReleaseTypes,
     appearsOnLimit,
+    signal,
   }: {
     cacheMbid: string;
     artistName: string;
@@ -116,16 +195,24 @@ async function loadArtistDetails(
     discographyOnly: boolean;
     selectedReleaseTypes: string[] | null;
     appearsOnLimit: number | null;
+    signal?: AbortSignal;
   },
 ) {
   const metadataArtist = await getArtistByMbid(mbid).catch(() => null);
   const name = artistName || metadataArtist?.name || "Unknown Artist";
-  const { releaseGroups, hasArchive } = buildReleaseGroupsForArtist(
+  const { releaseGroups: baseReleaseGroups, hasArchive } = buildReleaseGroupsForArtist(
     metadataArtist,
     name,
     selectedReleaseTypes,
     discographyOnly,
   );
+  const releaseGroups = coreOnly
+    ? baseReleaseGroups
+    : await mergeProviderReleaseGroups(baseReleaseGroups, {
+        artistName: metadataArtist?.name || name,
+        artistMbid: metadataArtist?.id || mbid,
+        signal,
+      });
   const totalAppearsOn = metadataArtist?.appearsOn ?? [];
   const appearsOnSlice = coreOnly ? [] : totalAppearsOn.slice(0, appearsOnLimit ?? 24);
   const tagPayload = getArtistTagPayload(metadataArtist);
@@ -206,6 +293,7 @@ async function fetchAndDeduplicateArtistDetails(
   mbid: string,
   query: v.InferOutput<typeof detailsQuery>,
   requestKey: string,
+  signal?: AbortSignal,
 ) {
   const resolvedMbid = dbOps.getArtistOverride(mbid)?.musicbrainzId || mbid;
   const responseMode = query.mode || "full";
@@ -217,6 +305,7 @@ async function fetchAndDeduplicateArtistDetails(
     discographyOnly,
     selectedReleaseTypes: query.releaseTypes ?? null,
     appearsOnLimit: query.appearsOnLimit ?? null,
+    signal,
   });
   pendingArtistRequests.set(requestKey, fetchPromise);
   try {
@@ -444,7 +533,12 @@ export default new Hono<AppEnv>()
       }
 
       logger.info("api", "Fetching artist details", { mbid });
-      const artist = await fetchAndDeduplicateArtistDetails(mbid, query, requestKey);
+      const artist = await fetchAndDeduplicateArtistDetails(
+        mbid,
+        query,
+        requestKey,
+        c.req.raw.signal,
+      );
       return c.json(artist, 200);
     } catch (error) {
       const failure = asAppError(error);

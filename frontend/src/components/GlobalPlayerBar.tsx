@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { albumTrackArtist } from "../../../lib/artistCredit.ts";
+import { artistCreditParts } from "../utils/artistCreditParts.ts";
 import {
   ChevronDown,
   ChevronLeft,
@@ -208,6 +209,30 @@ function PlayerMetaLink({ label, path }: { label: string; path: string }) {
     );
   }
   return <>{label}</>;
+}
+
+/**
+ * Every artist in a combined credit links to its own page (the main artist to
+ * its artist page, the rest to a search for their name).
+ */
+function PlayerArtistLinks({ label, primaryPath }: { label: string; primaryPath: string }) {
+  const parts = artistCreditParts(label);
+  if (parts.length <= 1) return <PlayerMetaLink label={label} path={primaryPath} />;
+  return (
+    <>
+      {parts.map((part, index) => (
+        <span key={`${part}-${index}`}>
+          {index > 0 ? ", " : null}
+          <Link
+            to={index === 0 && primaryPath ? primaryPath : `/search?q=${encodeURIComponent(part)}`}
+            className="global-player__link"
+          >
+            {part}
+          </Link>
+        </span>
+      ))}
+    </>
+  );
 }
 
 function PlayerArtwork({
@@ -636,7 +661,7 @@ function NowPlayingSheetMeta({
       ) : null}
       {artistLabel || albumLabel ? (
         <p className="now-playing__subtitle">
-          <PlayerMetaLink label={artistLabel} path={artistPath} />
+          <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} />
           {artistLabel && albumLabel ? " · " : null}
           <PlayerMetaLink label={albumLabel} path={albumLink} />
         </p>
@@ -1113,7 +1138,7 @@ function DesktopPlayerTrackInfo({
         </div>
         {artistLabel || albumLabel ? (
           <span className="global-player__subtitle">
-            <PlayerMetaLink label={artistLabel} path={artistPath} />
+            <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} />
             {artistLabel && albumLabel ? " · " : null}
             <PlayerMetaLink label={albumLabel} path={albumLink} />
           </span>

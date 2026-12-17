@@ -136,6 +136,60 @@ async function catalogElsewhere(
   return { albums, usedProviders };
 }
 
+/**
+ * Provider catalogue for an artist MusicBrainz already covers. The discovery
+ * artist page and the full-discography list merge these in, so a release only
+ * Deezer/Discogs/Spotify knows is not a blind spot. Results are cached in
+ * fork.db, but the warm-cache shortcut is disabled for them: the MB catalogue
+ * stays the authority for the normal artist flow.
+ */
+export async function resolveProviderCatalog(
+  registry: ProviderRegistry,
+  {
+    artistName,
+    artistMbid = null,
+    cacheDb = null,
+    signal,
+  }: {
+    artistName: string;
+    artistMbid?: string | null;
+    cacheDb?: Database.Database | null;
+    signal?: AbortSignal;
+  },
+): Promise<{
+  forkId: string;
+  albums: ProviderAlbum[];
+  usedProviders: string[];
+  errors: ProviderError[];
+}> {
+  const errors: ProviderError[] = [];
+  const mbArtist: ProviderArtist = {
+    name: artistName,
+    mbid: artistMbid,
+    sources: artistMbid
+      ? [
+          {
+            providerId: MUSICBRAINZ_PROVIDER_ID,
+            externalId: artistMbid,
+            url: `https://musicbrainz.org/artist/${artistMbid}`,
+          },
+        ]
+      : [],
+  };
+  const artist = (await findArtistElsewhere(registry, artistName, mbArtist, { signal }, errors)) ?? mbArtist;
+  const { albums, usedProviders } = await catalogElsewhere(registry, artist, { signal }, errors);
+  let forkId = "";
+  if (cacheDb && albums.length > 0) {
+    forkId = saveCatalog(cacheDb, artist, albums, artistMbid ? "emptyCatalog" : "missingArtist");
+    // Never let this cache short-circuit resolveArtistCatalog's MB-first flow.
+    cacheDb.prepare("UPDATE fork_artists SET refreshed_at = 0 WHERE fork_id = ?").run(forkId);
+  } else {
+    const { artistForkId } = await import("./fallbackCache.ts");
+    forkId = artistForkId(artist.name);
+  }
+  return { forkId, albums, usedProviders, errors };
+}
+
 export async function resolveArtistCatalog(
   registry: ProviderRegistry,
   artistName: string,

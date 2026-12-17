@@ -1,6 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { parseResponse } from "hono/client";
 import { useSearchParams } from "react-router";
+import { artistsClient } from "../../utils/api/clients/artists.ts";
 import { Info, Pause, Play, Shuffle, Sparkles } from "../../components/icons";
 import { useCollectionTint } from "../../hooks/useCollectionTint.ts";
 import {
@@ -177,15 +179,13 @@ function buildArtistSections(
     .filter((album) => !contained.has(String(album.id)))
     .sort(newestReleaseFirst);
   const { mbid } = artist;
+  // Without an MBID, "appears on" can only be what the library already holds.
+  // With one, Featured on lists every release from the metadata sources.
   const appearsOn = mbid
-    ? albums
-        .filter(
-          (album) =>
-            String(album.artistId) !== String(artist.id) &&
-            album.creditedArtistMbids?.includes(mbid),
-        )
-        .sort(newestReleaseFirst)
-    : [];
+    ? []
+    : albums
+        .filter((album) => String(album.artistId) !== String(artist.id))
+        .sort(newestReleaseFirst);
   const releases = owned.filter((album) => !isSingle(album));
   const sections = [
     { title: "Albums", albums: releases, showArtist: false },
@@ -193,6 +193,67 @@ function buildArtistSections(
     { title: "Appears on", albums: appearsOn, showArtist: true },
   ].filter((section) => section.albums.length);
   return { owned, releases, sections };
+}
+
+type FeaturedOnItem = {
+  id: string;
+  title: string;
+  "primary-type"?: string;
+  "first-release-date"?: string | null;
+  "artist-credit"?: { name?: string; artist?: { id?: string; name?: string } }[];
+};
+
+function FeaturedOnSection({ artist }: { artist: LibraryArtist }) {
+  const mbid = artist.mbid;
+  const { data } = useQuery({
+    queryKey: ["library-artist-featured-on", mbid],
+    queryFn: ({ signal }) =>
+      parseResponse(
+        artistsClient[":mbid"]["appears-on"].$post(
+          {
+            param: { mbid: encodeURIComponent(mbid ?? "") },
+            json: { offset: 0, limit: 24 },
+          },
+          { init: { signal } },
+        ),
+      ),
+    enabled: Boolean(mbid),
+    staleTime: 5 * 60_000,
+  });
+  const items = (data?.items ?? []) as FeaturedOnItem[];
+  if (!mbid || items.length === 0) return null;
+  return (
+    <section className="library-artist__section">
+      <div className="native-library-section-heading">
+        <h2>Featured on</h2>
+        <RouteLink
+          to={`/artist/${encodeURIComponent(mbid)}/appears-on`}
+          className="section-show-all"
+        >
+          Show all
+        </RouteLink>
+      </div>
+      <ul className="library-artist__featured-list">
+        {items.map((item) => {
+          const credit = item["artist-credit"]?.[0];
+          const ownerId = credit?.artist?.id || mbid;
+          const year = String(item["first-release-date"] || "").slice(0, 4);
+          return (
+            <li key={item.id}>
+              <RouteLink
+                to={`/artist/${encodeURIComponent(ownerId)}/release-group/${encodeURIComponent(item.id)}`}
+              >
+                {item.title}
+              </RouteLink>
+              <span className="library-artist__featured-meta">
+                {[credit?.name, item["primary-type"], year].filter(Boolean).join(" · ")}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 export function LibraryArtistDetail({
@@ -318,6 +379,7 @@ export function LibraryArtistDetail({
               }
             />
           ))}
+          <FeaturedOnSection artist={artist} />
           {sections.length ? null : (
             <EmptyState title="No albums" message="No albums for this artist." />
           )}

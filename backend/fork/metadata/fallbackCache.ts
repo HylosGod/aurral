@@ -106,11 +106,18 @@ function replaceAlbums(db: Database.Database, forkId: string, albums: ProviderAl
     .prepare("SELECT fork_id FROM fork_albums WHERE artist_fork_id = ?")
     .pluck()
     .all(forkId);
+  // Keep rows that are still listed: deleting them would cascade away the
+  // cached tracklist/details every time the catalog is refreshed.
+  const kept = new Set(albums.map((album) => albumForkId(forkId, album)));
   const dropRefs = db.prepare(
     "DELETE FROM fork_source_refs WHERE entity_kind = 'album' AND entity_fork_id = ?",
   );
-  for (const id of old) dropRefs.run(id);
-  db.prepare("DELETE FROM fork_albums WHERE artist_fork_id = ?").run(forkId);
+  const dropAlbum = db.prepare("DELETE FROM fork_albums WHERE fork_id = ?");
+  for (const id of old) {
+    if (kept.has(String(id))) continue;
+    dropRefs.run(id);
+    dropAlbum.run(id);
+  }
   const insert = db.prepare(
     `INSERT OR REPLACE INTO fork_albums (fork_id, artist_fork_id, mbid, title, primary_type, release_date, cover_url, explicit, track_count, refreshed_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())`,

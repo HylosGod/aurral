@@ -60,6 +60,7 @@ const ACTION_BAR_DEFAULTS = {
   missingDownloads: null as { count: number; pending: boolean; onFind: () => void } | null,
   tasteFeedbackUsed: {} as Partial<Record<ArtistFeedbackAction, boolean>>,
   tasteActionPending: null as ArtistFeedbackAction | null,
+  refreshingMetadata: false,
 };
 
 function buildArtistMoreItems({
@@ -224,6 +225,8 @@ export function ArtistDetailsActionBar(rawProps: {
     onTasteFeedback,
     tasteFeedbackUsed,
     tasteActionPending,
+    onRefreshMetadata,
+    refreshingMetadata,
   } = { ...ACTION_BAR_DEFAULTS, ...rawProps };
   const narrow = useMediaQuery("(max-width: 359px)");
   const share = useShareAction();
