@@ -42,6 +42,8 @@ const EDITION_WORDS =
 export const canonicalAlbumTitle = (title: string | null | undefined) =>
   mergeKey(
     String(title ?? "")
+      // "That's" and "Thats" are the same album.
+      .replace(/['’`]/g, "")
       .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
       .replace(EDITION_WORDS, " "),
   );

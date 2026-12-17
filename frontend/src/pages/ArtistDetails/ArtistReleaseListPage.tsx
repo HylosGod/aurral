@@ -1129,18 +1129,14 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
     <div className="artist-details-page">
       <div className="artist-page-header">
         <div>
-          {isAppearsOn ? (
-            <Link
-              to={`/artist/${artist.id}/albums`}
-              state={{ artistName: artist.name, inLibrary: details.existsInLibrary }}
-              className="artist-title-link"
-            >
-              <span>{artist.name}</span>
-              <CornerUpLeft className="artist-icon-lg" />
-            </Link>
-          ) : (
-            <span className="artist-title-link">{artist.name}</span>
-          )}
+          <Link
+            to={`/artist/${artist.id}`}
+            state={{ artistName: artist.name, inLibrary: details.existsInLibrary }}
+            className="artist-title-link"
+          >
+            <span>{artist.name}</span>
+            <CornerUpLeft className="artist-icon-lg" />
+          </Link>
         </div>
       </div>
 

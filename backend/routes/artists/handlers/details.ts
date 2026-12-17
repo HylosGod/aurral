@@ -24,6 +24,7 @@ import {
   invalidateArtistImage,
 } from "../../../services/imageService.ts";
 import { withCoverUrls } from "../../../services/releaseGroupCoverService.ts";
+import { buildImageProxyUrl } from "../../../services/imageProxyService.ts";
 import {
   getArtistTagPayload,
   listedReleaseGroup,
@@ -112,7 +113,7 @@ async function providerReleaseGroups(
     typeKnown: true,
     rating: null,
     listenerCount: null,
-    coverUrl: album.coverUrl ?? null,
+    coverUrl: album.coverUrl ? buildImageProxyUrl(album.coverUrl) : null,
     "artist-credit": [
       { name: artistName, artist: { id: artistMbid, name: artistName } },
     ],
@@ -153,7 +154,12 @@ async function mergeProviderReleaseGroups(
     known.add(key);
     merged.push(extra);
   }
-  return merged;
+  // Newest first, like the rest of the discography; undated entries last.
+  return merged.sort((left, right) =>
+    String(right["first-release-date"] ?? "").localeCompare(
+      String(left["first-release-date"] ?? ""),
+    ),
+  );
 }
 
 function buildReleaseGroupsForArtist(
