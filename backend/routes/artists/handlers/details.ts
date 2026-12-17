@@ -174,6 +174,7 @@ const detailsQuery = v.object({
   mode: v.pipe(queryText, v.toLowerCase()),
   releaseTypes: releaseTypesQuery,
   appearsOnLimit: appearsOnLimitQuery,
+  refresh: queryText,
 });
 
 const archiveQuery = v.object({
@@ -331,11 +332,20 @@ export default new Hono<AppEnv>()
       const mbid = c.req.param("mbid");
       if (mbid.startsWith("fork-artist-")) {
         const { getForkDb } = await import("../../../fork/db/forkDb.ts");
-        const { loadCatalog } = await import("../../../fork/metadata/fallbackCache.ts");
         const forkDb = getForkDb();
         const row = forkDb.prepare("SELECT name FROM fork_artists WHERE fork_id = ?").get(mbid) as { name?: string } | undefined;
         if (!row?.name) return c.json({ error: "Artist not found" }, 404);
-        // loadCatalog expects artistName; use a direct query by fork id
+        if (c.req.valid("query").refresh === "true") {
+          // Re-query every enabled provider and rewrite the cached catalog.
+          const [{ createProviderRegistry }, { resolveArtistCatalog }] = await Promise.all([
+            import("../../../fork/metadata/index.ts"),
+            import("../../../fork/metadata/fallback.ts"),
+          ]);
+          await resolveArtistCatalog(createProviderRegistry(), String(row.name), {
+            cacheDb: forkDb,
+            refresh: true,
+          }).catch(() => null);
+        }
         const artistRow = forkDb.prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(mbid) as any;
         const albumRows = forkDb.prepare("SELECT * FROM fork_albums WHERE artist_fork_id = ? ORDER BY release_date desc, title").all(mbid) as any[];
         const artistName = String(artistRow?.name || row.name);

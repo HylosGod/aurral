@@ -1,7 +1,7 @@
 // Provider list: drag (or keyboard) to reorder priority, toggle, credentials.
 // Order is saved with PUT /api/fork/metadata-providers-order (priority = index * 10).
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -17,6 +17,20 @@ import { forkClient } from "./metadataProvidersClient.ts";
 
 export const providersApi = forkClient["metadata-providers"];
 export const PROVIDERS_KEY = ["fork", "metadata-providers"] as const;
+export const PROVIDER_STATUS_KEY = ["fork", "metadata-providers-status"] as const;
+
+type ProviderStatus = InferResponseType<typeof providersApi.status.$get, 200>;
+type ProviderOutage = ProviderStatus["outages"][number];
+
+function useProviderStatus() {
+  const { data } = useQuery({
+    queryKey: PROVIDER_STATUS_KEY,
+    queryFn: ({ signal }) => parseResponse(providersApi.status.$get({}, { init: { signal } })),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  return data;
+}
 
 export type ProviderList = InferResponseType<typeof providersApi.$get, 200>;
 type Provider = ProviderList["providers"][number];
@@ -78,11 +92,22 @@ const badgeOf = (provider: Provider) => {
   return null;
 };
 
-function ProviderRow({ provider, position }: { provider: Provider; position: number }) {
+function ProviderRow({
+  provider,
+  position,
+  outage,
+}: {
+  provider: Provider;
+  position: number;
+  outage?: ProviderOutage;
+}) {
   const save = useSaveProvider(provider.id);
   const sortable = useSortable({ id: provider.id });
   const toggleId = `fork-provider-${provider.id}`;
   const badge = badgeOf(provider);
+  const help = outage
+    ? `${providerHelp(provider)} Last error (${new Date(outage.at).toLocaleString()}): ${outage.error}`
+    : providerHelp(provider);
   return (
     <div
       ref={sortable.setNodeRef}
@@ -111,8 +136,12 @@ function ProviderRow({ provider, position }: { provider: Provider; position: num
             </>
           }
           htmlFor={toggleId}
-          help={providerHelp(provider)}
-          tone={provider.enabled && provider.missingCredentials.length ? "warning" : "default"}
+          help={help}
+          tone={
+            outage || (provider.enabled && provider.missingCredentials.length)
+              ? "warning"
+              : "default"
+          }
         >
           <PillToggle
             id={toggleId}
@@ -130,6 +159,10 @@ function ProviderRow({ provider, position }: { provider: Provider; position: num
 export function ProviderOrderList({ providers }: { providers: Provider[] }) {
   const queryClient = useQueryClient();
   const { showError } = useToast();
+  const status = useProviderStatus();
+  const outageByProvider = new Map(
+    (status?.outages ?? []).map((outage) => [outage.providerId, outage]),
+  );
   const saveOrder = useMutation({
     mutationFn: (order: string[]) =>
       parseResponse(forkClient["metadata-providers-order"].$put({ json: { order } })),
@@ -158,7 +191,12 @@ export function ProviderOrderList({ providers }: { providers: Provider[] }) {
       onReorder={(ids) => saveOrder.mutate(ids)}
     >
       {ordered.map((provider, index) => (
-        <ProviderRow key={provider.id} provider={provider} position={index + 1} />
+        <ProviderRow
+          key={provider.id}
+          provider={provider}
+          position={index + 1}
+          outage={outageByProvider.get(provider.id)}
+        />
       ))}
     </SortableList>
   );

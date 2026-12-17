@@ -1633,6 +1633,28 @@ export async function setAlbumEdition(albumId: string, releaseMbid: string) {
   if (!album || !releaseGroupMbid) {
     return { error: "Album was not found in the library", statusCode: 404 };
   }
+  // Provider-only albums choose among the editions the metadata providers
+  // listed; the choice is stored in fork.db and trims the merged tracklist.
+  if (releaseGroupMbid.startsWith("fork-album-")) {
+    const [{ getForkDb }, { ensureForkAlbumDetails, writeSelectedEdition }] = await Promise.all([
+      import("../../fork/db/forkDb.ts"),
+      import("../../fork/metadata/resolveAlbum.ts"),
+    ]);
+    const forkDb = getForkDb();
+    const wanted = String(releaseMbid || "").trim();
+    if (!wanted) return { error: "The album has no such edition", statusCode: 422 };
+    const noRetag = { updated: 0, unchanged: [] as string[], failed: [] as string[] };
+    // Choosing the album's own entry means "no pin": show the deluxe union.
+    if (wanted === releaseGroupMbid) {
+      writeSelectedEdition(forkDb, releaseGroupMbid, null);
+      return { success: true as const, releaseMbid: wanted, retag: noRetag };
+    }
+    const details = await ensureForkAlbumDetails(forkDb, releaseGroupMbid);
+    const edition = details?.editions.find((entry) => entry.id === wanted) ?? null;
+    if (!edition) return { error: "The album has no such edition", statusCode: 422 };
+    writeSelectedEdition(forkDb, releaseGroupMbid, edition);
+    return { success: true as const, releaseMbid: edition.id, retag: noRetag };
+  }
   let group: NormalizedAlbum;
   try {
     group = await metadataLookups.add(() =>

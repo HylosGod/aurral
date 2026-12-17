@@ -41,7 +41,9 @@ const coverQuery = v.object({
 
 const coverImageQuery = v.object({ artist: queryText, title: queryText });
 
-const editionQuery = v.object({ release: queryText });
+const editionQuery = v.object({ release: queryText, refresh: queryText });
+
+const refreshQuery = v.object({ refresh: queryText });
 
 const previewsQuery = v.object({
   artistMbid: queryText,
@@ -251,7 +253,10 @@ export default new Hono<AppEnv>()
     try {
       if (mbid.startsWith("fork-album-")) {
         const { getForkDb } = await import("../../../fork/db/forkDb.ts");
-        const a = getForkDb().prepare("SELECT cover_url FROM fork_albums WHERE fork_id=?").get(mbid) as any;
+        const { ensureForkAlbumDetails } = await import("../../../fork/metadata/resolveAlbum.ts");
+        const forkDb = getForkDb();
+        if (bypassCache) await ensureForkAlbumDetails(forkDb, mbid, { force: true }).catch(() => null);
+        const a = forkDb.prepare("SELECT cover_url FROM fork_albums WHERE fork_id=?").get(mbid) as any;
         let cover = a?.cover_url ? String(a.cover_url) : null;
         if (cover && cover.includes('discogs.com')) cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
         return c.json({ images: cover ? [{ image: cover, front: true, types: ["Front"] }] : [], notFound: !cover, transientError: false }, 200);
@@ -328,14 +333,18 @@ export default new Hono<AppEnv>()
       return c.redirect(cover.imageUrl, 302);
     },
   )
-  .get("/release-group/:mbid/editions", noCache, async (c) => {
+  .get("/release-group/:mbid/editions", noCache, validate("query", refreshQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    const force = c.req.valid("query").refresh === "true";
     if (mbid.startsWith("fork-album-")) {
       const { getForkDb } = await import("../../../fork/db/forkDb.ts");
-      const { ensureForkAlbumDetails } = await import("../../../fork/metadata/resolveAlbum.ts");
+      const { ensureForkAlbumDetails, readSelectedEdition } = await import(
+        "../../../fork/metadata/resolveAlbum.ts"
+      );
       const db = getForkDb();
-      const details = await ensureForkAlbumDetails(db, mbid);
+      const details = await ensureForkAlbumDetails(db, mbid, { force });
       if (!details?.album) return c.json({ editions: [], library: null }, 200);
+      const selected = readSelectedEdition(db, mbid);
       const expanded = (name: string) => (/deluxe|expanded|bonus|anniversary|special/i.test(name) ? 1 : 0);
       const options = details.editions
         .map((edition) => ({
@@ -355,11 +364,11 @@ export default new Hono<AppEnv>()
           labels: [],
         });
       }
-      return c.json({ editions: options, library: mbid }, 200);
+      return c.json({ editions: options, library: selected?.id ?? mbid }, 200);
     }
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     try {
-      const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
+      const group = await getAlbumByMbid(mbid, { withFallbackReleases: true, forceRefresh: force });
       const current = libraryRelease(group);
       const editions = albumEditions(group, current);
       const releaseById = new Map(group.releases.map((release) => [release.id, release]));
@@ -394,14 +403,28 @@ export default new Hono<AppEnv>()
   })
   .get("/release-group/:mbid/tracks", noCache, validate("query", editionQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    const force = c.req.valid("query").refresh === "true";
     if (mbid.startsWith("fork-album-")) {
       const { getForkDb } = await import("../../../fork/db/forkDb.ts");
-      const { ensureForkAlbumDetails } = await import("../../../fork/metadata/resolveAlbum.ts");
+      const { ensureForkAlbumDetails, readSelectedEdition } = await import(
+        "../../../fork/metadata/resolveAlbum.ts"
+      );
       const db = getForkDb();
       // Every enabled metadata provider gets a say; the result is cached in fork.db.
-      const details = await ensureForkAlbumDetails(db, mbid);
+      const details = await ensureForkAlbumDetails(db, mbid, { force });
       if (!details) return c.json({ error: "Album not found" }, 404);
-      const { album, tracks } = details;
+      const { album } = details;
+      // A previewed or pinned edition limits the merged (deluxe-by-default) list.
+      const requestedEdition = String(c.req.valid("query").release || "").trim();
+      const editionId =
+        requestedEdition && requestedEdition !== mbid
+          ? requestedEdition
+          : readSelectedEdition(db, mbid)?.id;
+      let tracks = details.tracks;
+      if (editionId) {
+        const count = Number(details.editions.find((e) => e.id === editionId)?.trackCount || 0);
+        if (count > 0 && tracks.length > count) tracks = tracks.slice(0, count);
+      }
       return c.json(tracks.map((t, i) => ({
         id: String(t.forkId || `${mbid}-${i+1}`),
         title: String(t.title || "Unknown Track"),
@@ -420,7 +443,7 @@ export default new Hono<AppEnv>()
     const { release } = c.req.valid("query");
     try {
       const [album, tracks] = await Promise.all([
-        getAlbumByMbid(mbid, { withFallbackReleases: true }).catch(() => null),
+        getAlbumByMbid(mbid, { withFallbackReleases: true, forceRefresh: force }).catch(() => null),
         getAlbumTracksByAlbumMbid(mbid, {
           chooseRelease: (group) => chooseAlbumEdition(group, release),
         }),

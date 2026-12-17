@@ -74,6 +74,8 @@ function buildArtistMoreItems({
   tasteFeedbackUsed,
   tasteActionPending,
   onEditIds,
+  onRefreshMetadata,
+  refreshingMetadata,
 }: {
   narrow: boolean;
   canPlayPreviews: boolean;
@@ -86,6 +88,8 @@ function buildArtistMoreItems({
   tasteFeedbackUsed: Partial<Record<ArtistFeedbackAction, boolean>>;
   tasteActionPending: ArtistFeedbackAction | null;
   onEditIds?: () => void;
+  onRefreshMetadata?: () => void;
+  refreshingMetadata?: boolean;
 }): LibraryMenuItem[] {
   const feedbackItem = (
     action: ArtistFeedbackAction,
@@ -148,6 +152,17 @@ function buildArtistMoreItems({
         disabled: !artistName,
         onSelect: () => share({ kind: "artist", artistMbid: mbid, artistName }, artistName),
       },
+      ...(onRefreshMetadata
+        ? [
+            {
+              id: "refresh-metadata",
+              label: "Refresh metadata",
+              icon: RefreshCw,
+              disabled: refreshingMetadata,
+              onSelect: onRefreshMetadata,
+            },
+          ]
+        : []),
     ],
     feedbackItems,
     [
@@ -187,6 +202,8 @@ export function ArtistDetailsActionBar(rawProps: {
   onTasteFeedback?: (action: ArtistFeedbackAction) => void;
   tasteFeedbackUsed?: Partial<Record<ArtistFeedbackAction, boolean>>;
   tasteActionPending?: ArtistFeedbackAction | null;
+  onRefreshMetadata?: () => void;
+  refreshingMetadata?: boolean;
 }) {
   const {
     library,
@@ -224,6 +241,8 @@ export function ArtistDetailsActionBar(rawProps: {
     tasteFeedbackUsed,
     tasteActionPending,
     onEditIds,
+    onRefreshMetadata,
+    refreshingMetadata,
   });
 
   return (

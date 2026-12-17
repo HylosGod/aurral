@@ -11,6 +11,7 @@
 
 import type Database from "better-sqlite3";
 import { loadCatalog, saveCatalog } from "./fallbackCache.ts";
+import { recordProviderFailure, recordProviderSuccess } from "./providerHealth.ts";
 import type { ProviderRegistry } from "./registry.ts";
 import { artistKey, errorMessage, mergeByPriority, mergeKey } from "./registry.ts";
 import { MUSICBRAINZ_PROVIDER_ID } from "./providers/musicbrainz.ts";
@@ -122,8 +123,10 @@ async function catalogElsewhere(
   const lists = outcomes.flatMap((outcome) => {
     if (!outcome.ok) {
       errors.push({ providerId: outcome.providerId, error: outcome.error });
+      recordProviderFailure(outcome.providerId, outcome.error);
       return [];
     }
+    recordProviderSuccess(outcome.providerId);
     if (outcome.value.length) usedProviders.push(outcome.providerId);
     return [outcome.value];
   });

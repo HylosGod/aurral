@@ -23,6 +23,7 @@ import { readBeetsSettings, type BeetsSettings, type ConnectorMode } from "./bee
 import { CleanVersionPanel } from "./CleanVersionPanel.tsx";
 import { errorText } from "./forkUi.ts";
 import { IdCorrectionPanel, PathFixPanel } from "./LibraryFixes.tsx";
+import { DuplicatesPanel } from "./DuplicatesPanel.tsx";
 import { FolderListEditor, MappingEditor } from "./MappingEditor.tsx";
 import { forkClient } from "./metadataProvidersClient.ts";
 import {
@@ -430,6 +431,7 @@ export function ForkMetadataProviders() {
       <BeetsJobsPanel />
       <IdCorrectionPanel />
       <PathFixPanel />
+      <DuplicatesPanel />
       <CleanVersionPanel />
     </>
   );

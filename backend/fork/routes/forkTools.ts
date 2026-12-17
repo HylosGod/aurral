@@ -48,6 +48,12 @@ import {
 import { processPendingCleanReplacements } from "../policies/cleanReplacementProcessor.ts";
 import { ensureBeetsDiscovery, forkRegistry } from "../service.ts";
 import { spaceGateStatus } from "../spaceGate/gate.ts";
+import {
+  DuplicateMergeError,
+  findDuplicates,
+  mergeAlbums,
+  mergeArtists,
+} from "../maintenance/duplicates.ts";
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -68,6 +74,7 @@ function failure<E extends AppEnv>(c: Context<E>, error: unknown) {
   if (error instanceof ChangeRunError || error instanceof BeetsJobStateError)
     return c.json({ error: error.message }, error.status);
   if (error instanceof StaleRowError) return c.json({ error: error.message }, 409);
+  if (error instanceof DuplicateMergeError) return c.json({ error: error.message }, error.status);
   return c.json({ error: errorText(error) }, 400);
 }
 
@@ -174,6 +181,44 @@ export default new Hono<AppEnv>()
           providerSettingsStore().write(id, { priority: index * 10 }, provider.defaults);
       });
       return c.json({ ok: true }, 200);
+    },
+  )
+  // --- Duplicate artist/album cleanup ---------------------------------------
+  .get("/duplicates", requireAuth, requireAdmin, (c) =>
+    c.json({ report: toJson(findDuplicates(aurralDb())) }, 200),
+  )
+  .post(
+    "/duplicates/merge",
+    requireAuth,
+    requireAdmin,
+    validate(
+      "json",
+      v.object({
+        kind: v.picklist(["artist", "album"]),
+        keepId: v.pipe(v.number(), v.integer(), v.minValue(1)),
+        mergeIds: v.pipe(
+          v.array(v.pipe(v.number(), v.integer(), v.minValue(1))),
+          v.minLength(1),
+          v.maxLength(100),
+        ),
+      }),
+    ),
+    (c) => {
+      try {
+        const body = c.req.valid("json");
+        const result =
+          body.kind === "artist"
+            ? mergeArtists(aurralDb(), body)
+            : mergeAlbums(aurralDb(), body);
+        refreshLibraryViews(
+          body.kind === "artist"
+            ? { artists: [body.keepId] }
+            : { albums: [body.keepId] },
+        );
+        return c.json({ result: toJson(result) }, 200);
+      } catch (error) {
+        return failure(c, error);
+      }
     },
   )
   // --- Catalog fallback (MB empty or missing -> other enabled providers) ----

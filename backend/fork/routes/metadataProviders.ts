@@ -143,6 +143,15 @@ export default new Hono<AppEnv>()
   .get("/metadata-providers", requireAuth, requireAdmin, async (c) =>
     c.json(await listProviders(), 200),
   )
+  .get("/metadata-providers/status", requireAuth, requireAdmin, async (c) => {
+    const { providerOutages } = await import("../metadata/providerHealth.ts");
+    const active = Object.fromEntries(
+      (["artistSearch", "artistCatalog", "albumLookup", "trackLookup", "art", "genres", "lyrics", "fingerprint"] as const).map(
+        (capability) => [capability, forkRegistry().active(capability).map(({ provider }) => provider.id)],
+      ),
+    );
+    return c.json({ outages: providerOutages(), active }, 200);
+  })
   .post("/metadata-providers/beets/refresh", requireAuth, requireAdmin, async (c) => {
     await ensureBeetsDiscovery({ force: true });
     return c.json(await listProviders(), 200);

@@ -8,6 +8,7 @@
 // the union is what the UI shows and what the download queue receives.
 
 import type Database from "better-sqlite3";
+import { recordProviderFailure, recordProviderSuccess } from "./providerHealth.ts";
 import { mergeKey, type ProviderRegistry } from "./registry.ts";
 import type { ProviderAlbum, ProviderEdition, ProviderTrack, SourceRef } from "./types.ts";
 
@@ -217,8 +218,10 @@ export async function resolveAlbumDetails(
   for (const outcome of outcomes) {
     if (!outcome.ok) {
       errors.push({ providerId: outcome.providerId, error: outcome.error });
+      recordProviderFailure(outcome.providerId, outcome.error);
       continue;
     }
+    recordProviderSuccess(outcome.providerId);
     const candidate = outcome.value;
     if (!candidate || !candidate.title) continue;
     if (albums.length > 0 && !isSameAlbum(candidate, albums[0]!, sources)) continue;
@@ -295,6 +298,41 @@ const inFlightResolutions = new Set<string>();
 
 /** A cached track keeps its stable fork ID: the library links against it. */
 export type ForkTrack = ProviderTrack & { forkId: string };
+
+const selectedEditionKey = (albumForkId: string) => `album-edition:${albumForkId}`;
+
+/** The edition the user pinned for this album, if any (fork_settings). */
+export function readSelectedEdition(
+  db: Database.Database,
+  albumForkId: string,
+): ProviderEdition | null {
+  const row = db
+    .prepare("SELECT value_json FROM fork_settings WHERE key = ?")
+    .get(selectedEditionKey(albumForkId)) as { value_json: string } | undefined;
+  if (!row) return null;
+  try {
+    const parsed: unknown = JSON.parse(row.value_json);
+    return parsed && typeof parsed === "object" ? (parsed as ProviderEdition) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSelectedEdition(
+  db: Database.Database,
+  albumForkId: string,
+  edition: ProviderEdition | null,
+): void {
+  const key = selectedEditionKey(albumForkId);
+  if (!edition) {
+    db.prepare("DELETE FROM fork_settings WHERE key = ?").run(key);
+    return;
+  }
+  db.prepare(
+    `INSERT INTO fork_settings (key, value_json, updated_at) VALUES (?, ?, unixepoch())
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+  ).run(key, JSON.stringify(edition));
+}
 
 export type ForkAlbumDetails = {
   album: { forkId: string; title: string; artistName: string; primaryType: string | null } | null;
