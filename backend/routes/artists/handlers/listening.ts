@@ -15,6 +15,11 @@ export default new Hono<AppEnv>()
     validate("query", v.object({ artistName: queryText })),
     (c) => {
       const mbid = c.req.param("mbid");
+      // Provider-only artists have no MusicBrainz ID to listen against.
+      if (mbid.startsWith("fork-artist-")) {
+        c.header("Cache-Control", "private, no-cache");
+        return c.json({ listening: getArtistListening(c.var.user.id, "", c.req.valid("query").artistName) }, 200);
+      }
       if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
       const listening = getArtistListening(c.var.user.id, mbid, c.req.valid("query").artistName);
       c.header("Cache-Control", "private, no-cache");
