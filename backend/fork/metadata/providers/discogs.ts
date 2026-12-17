@@ -13,6 +13,7 @@ import {
   type PacedClient,
 } from "../http.ts";
 import type {
+  AlbumLookupHints,
   MetadataProvider,
   ProviderAlbum,
   ProviderArt,
@@ -53,6 +54,23 @@ const durationMs = (value: unknown) => {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
 };
 
+/** "1-01" -> disc 1 track 1, "A3"/"B1" -> side letter becomes the disc, else the index. */
+const parsePosition = (value: unknown, index: number) => {
+  const position = (textOf(value) ?? "").trim();
+  const cd = position.match(/^(\d+)-(\d+)$/);
+  if (cd) return { disc: Number(cd[1]), track: Number(cd[2]) };
+  const side = position.match(/^([A-Za-z]+)(\d+)$/);
+  if (side) {
+    const disc = side[1]
+      .toUpperCase()
+      .split("")
+      .reduce((total, letter) => total * 26 + (letter.charCodeAt(0) - 64), 0);
+    return { disc, track: Number(side[2]) };
+  }
+  const numeric = position.match(/(\d+)/);
+  return { disc: 1, track: numeric ? Number(numeric[1]) : index + 1 };
+};
+
 export function createDiscogsProvider({ fetchFn }: { fetchFn?: FetchFn } = {}): MetadataProvider {
   const client: PacedClient = createPacedClient({ name: "Discogs", minIntervalMs: 1100, fetchFn });
   const get = (path: string, ctx: ProviderContext, query: Record<string, string> = {}) => {
@@ -89,10 +107,80 @@ export function createDiscogsProvider({ fetchFn }: { fetchFn?: FetchFn } = {}): 
     };
   };
 
-  async function lookupAlbum(name: string, albumTitle: string, ctx: ProviderContext) {
-    const type = options(ctx).preferMasters ? "master" : "release";
-    const [first] = await search(ctx, { type, artist: name, release_title: albumTitle });
-    return first ? albumFromResult(first, name) : null;
+  async function lookupAlbum(
+    name: string,
+    albumTitle: string,
+    ctx: ProviderContext,
+    hints?: AlbumLookupHints,
+  ) {
+    // A cached ref (master:886615) is exact; searching is only the fallback.
+    const known = hints?.sources?.find(
+      (source) =>
+        source.providerId === DISCOGS_PROVIDER_ID && /^(master|release):\d+$/.test(source.externalId),
+    );
+    let results: unknown[] = [];
+    let base: ProviderAlbum | null = null;
+    let kind = "";
+    let rawId = "";
+    if (known) {
+      [kind, rawId] = known.externalId.split(":");
+    } else {
+      const type = options(ctx).preferMasters ? "master" : "release";
+      results = await search(ctx, { type, artist: name, release_title: albumTitle });
+      if (!results.length) return null;
+      base = albumFromResult(results[0], name);
+      [kind, rawId] = (base.sources[0]?.externalId ?? "").split(":");
+    }
+    const detail = rawId
+      ? await get(`/${kind === "master" ? "masters" : "releases"}/${rawId}`, ctx).catch(() => null)
+      : null;
+    if (detail) {
+      const title = textOf(field(detail, "title")) ?? albumTitle;
+      const artistFallback = textOf(field(listOf(field(detail, "artists"))[0], "name")) ?? name;
+      base ??= {
+        title,
+        artistName: artistFallback,
+        primaryType: /single|ep/i.test(textOf(field(detail, "format")) ?? "") ? "single" : "album",
+        releaseDate: textOf(field(detail, "year")),
+        coverUrl: textOf(field(listOf(field(detail, "images"))[0], "uri")),
+        mbid: null,
+        trackCount: null,
+        sources: [ref(kind, rawId)],
+      };
+    }
+    if (!base) return null;
+    const list = listOf(field(detail, "tracklist")).filter(
+      (track) => (textOf(field(track, "type_")) ?? "track") === "track" && textOf(field(track, "title")),
+    );
+    const tracks: ProviderTrack[] = list.map((track, index) => {
+      const { disc, track: trackNumber } = parsePosition(field(track, "position"), index);
+      return {
+        title: textOf(field(track, "title")) ?? "",
+        artistName: textOf(field(field(track, "artists"), "name")) || name,
+        durationMs: durationMs(field(track, "duration")),
+        trackNumber,
+        discNumber: disc,
+        sources: [ref(kind, rawId)],
+      };
+    });
+    const cover = textOf(field(listOf(field(detail, "images"))[0], "uri"));
+    return {
+      ...base,
+      coverUrl: cover ?? base.coverUrl,
+      trackCount: tracks.length || base.trackCount,
+      tracks,
+      editions: results.map((result, index) => {
+        const candidate = albumFromResult(result, name);
+        return {
+          id: candidate.sources[0]?.externalId ?? `discogs:${index}`,
+          name: candidate.title,
+          date: candidate.releaseDate,
+          trackCount: candidate.trackCount,
+          primary: index === 0,
+          sources: candidate.sources,
+        };
+      }),
+    };
   }
 
   return {

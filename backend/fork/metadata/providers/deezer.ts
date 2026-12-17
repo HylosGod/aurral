@@ -68,15 +68,18 @@ export function createDeezerProvider({
     sources: [ref("album", field(item, "id"))],
   });
 
-  const track = (item: unknown, artistName: string): ProviderTrack => ({
+  const track = (item: unknown, artistName: string, index?: number): ProviderTrack => ({
     title: textOf(field(item, "title")) ?? "",
     artistName: textOf(field(field(item, "artist"), "name")) ?? artistName,
     albumTitle: textOf(field(field(item, "album"), "title")),
     durationMs: (numberOf(field(item, "duration")) ?? 0) * 1000 || null,
-    trackNumber: numberOf(field(item, "track_position")),
+    // Album track lists often omit track_position; the response is in album order.
+    trackNumber: numberOf(field(item, "track_position")) ?? (index == null ? null : index + 1),
+    discNumber: numberOf(field(item, "disk_number")),
     isrc: textOf(field(item, "isrc")),
     mbid: null,
     explicit: deezerExplicit(item),
+    previewUrl: textOf(field(item, "preview")),
     sources: [ref("track", field(item, "id"))],
   });
 
@@ -116,18 +119,70 @@ export function createDeezerProvider({
         .map((item) => album(item, artist.name));
     },
 
-    async lookupAlbum(artistName, albumTitle, ctx) {
-      const [first] = await list("/search/album", ctx, {
-        q: `artist:"${quote(artistName)}" album:"${quote(albumTitle)}"`,
-        limit: 5,
-      });
-      if (!first) return null;
-      // The search result has no explicit flag; the album record does.
-      const full = await send(`/album/${String(field(first, "id"))}`, {
+    async lookupAlbum(artistName, albumTitle, ctx, hints) {
+      // A cached source ref is exact; searching is only the fallback.
+      const known = hints?.sources?.find(
+        (source) => source.providerId === DEEZER_PROVIDER_ID && /^\d+$/.test(source.externalId),
+      );
+      let candidates: unknown[] = [];
+      if (!known) {
+        candidates = await list("/search/album", ctx, {
+          q: `artist:"${quote(artistName)}" album:"${quote(albumTitle)}"`,
+          limit: 8,
+        });
+        if (!candidates.length) {
+          // Deezer's field search is strict about punctuation; plain words are not.
+          candidates = await list("/search/album", ctx, {
+            q: `${artistName} ${albumTitle}`.trim(),
+            limit: 8,
+          });
+        }
+        const wantedArtist = artistName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+        const wantedTitle = albumTitle.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+        const score = (item: unknown) => {
+          const title = String(field(item, "title") ?? "")
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}]+/gu, " ")
+            .trim();
+          const artist = String(field(field(item, "artist"), "name") ?? "")
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}]+/gu, " ")
+            .trim();
+          return (
+            (title === wantedTitle ? 2 : title.includes(wantedTitle) || wantedTitle.includes(title) ? 1 : 0) +
+            (artist === wantedArtist ? 2 : artist.includes(wantedArtist) || wantedArtist.includes(artist) ? 1 : 0)
+          );
+        };
+        candidates = candidates
+          .map((item) => ({ item, score: score(item) }))
+          .filter((entry) => entry.score >= 3)
+          .sort((left, right) => right.score - left.score)
+          .map((entry) => entry.item);
+      }
+      const albumId = known?.externalId ?? String(field(candidates[0], "id") ?? "");
+      if (!albumId) return null;
+      const detail = await send(`/album/${albumId}`, {
         timeoutMs: 8000,
         signal: ctx.signal,
+      }).catch(() => candidates[0] ?? null);
+      if (!detail) return null;
+      const items = listOf(field(field(detail, "tracks"), "data"));
+      const editions = [detail, ...candidates].map((item, index) => {
+        const source = ref("album", field(item, "id"));
+        return {
+          id: source.externalId,
+          name: textOf(field(item, "title")) ?? albumTitle,
+          date: textOf(field(item, "release_date")),
+          trackCount: numberOf(field(item, "nb_tracks")),
+          primary: index === 0,
+          sources: [source],
+        };
       });
-      return album(full ?? first, artistName);
+      return {
+        ...album(detail, artistName),
+        tracks: items.map((item, index) => track(item, artistName, index)),
+        editions,
+      };
     },
 
     async lookupTrack(artistName, trackTitle, ctx) {

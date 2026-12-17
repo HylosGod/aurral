@@ -155,7 +155,10 @@ export function useArtistDetailsLibrary({
               album,
               artist: {
                 mbid: album.artistMbid || libraryArtist?.mbid,
+                id: album.artistId || libraryArtist?.id,
+                foreignArtistId: libraryArtist?.foreignArtistId,
                 name: album.artistName || libraryArtist?.artistName,
+                artistName: album.artistName || libraryArtist?.artistName,
               },
             }),
           ),

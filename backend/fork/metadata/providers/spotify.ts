@@ -4,6 +4,7 @@
 
 import { createPacedClient, field, listOf, numberOf, textOf, type FetchFn } from "../http.ts";
 import type {
+  AlbumLookupHints,
   MetadataProvider,
   ProviderAlbum,
   ProviderArtist,
@@ -93,17 +94,55 @@ export function createSpotifyProvider({ fetchFn }: { fetchFn?: FetchFn } = {}): 
     mbid: null,
     explicit:
       typeof field(item, "explicit") === "boolean" ? field(item, "explicit") === true : null,
+    previewUrl: textOf(field(item, "preview_url")),
     sources: [ref("track", field(item, "id"))],
   });
 
-  async function lookupAlbum(artistName: string, albumTitle: string, ctx: ProviderContext) {
-    const data = await get("/search", ctx, {
-      type: "album",
-      limit: "5",
-      q: `album:"${quote(albumTitle)}" artist:"${quote(artistName)}"`,
-    });
-    const first = listOf(field(field(data, "albums"), "items"))[0];
-    return first ? album(first, artistName) : null;
+  async function lookupAlbum(
+    artistName: string,
+    albumTitle: string,
+    ctx: ProviderContext,
+    hints?: AlbumLookupHints,
+  ) {
+    // A cached ref (album:...) is exact; searching is only the fallback.
+    const known = hints?.sources?.find(
+      (source) =>
+        source.providerId === SPOTIFY_PROVIDER_ID && source.externalId.startsWith("album:"),
+    );
+    let candidates: unknown[] = [];
+    if (!known) {
+      const data = await get("/search", ctx, {
+        type: "album",
+        limit: "10",
+        q: `album:"${quote(albumTitle)}" artist:"${quote(artistName)}"`,
+      });
+      candidates = listOf(field(field(data, "albums"), "items"));
+    }
+    const id = known ? known.externalId.slice("album:".length) : textOf(field(candidates[0], "id"));
+    if (!id) return null;
+    let detail: unknown = candidates[0];
+    let trackItems: unknown[] = [];
+    if (id) {
+      const safeId = encodeURIComponent(id);
+      detail = await get(`/albums/${safeId}`, ctx).catch(() => candidates[0]);
+      const page = await get(`/albums/${safeId}/tracks`, ctx, { limit: "100" }).catch(() => null);
+      trackItems = listOf(field(page, "items"));
+    }
+    return {
+      ...album(detail, artistName),
+      tracks: trackItems.map((item) => track(item, artistName)),
+      editions: candidates.map((item, index) => {
+        const source = ref("album", field(item, "id"));
+        return {
+          id: source.externalId,
+          name: textOf(field(item, "name")) ?? albumTitle,
+          date: textOf(field(item, "release_date")),
+          trackCount: numberOf(field(item, "total_tracks")),
+          primary: index === 0,
+          sources: [source],
+        };
+      }),
+    };
   }
 
   return {

@@ -66,10 +66,32 @@ export const musicbrainzProvider: MetadataProvider = {
     }));
   },
 
-  async lookupAlbum(artistName, albumTitle, { signal }) {
-    const id = await resolveAlbumByArtistAndTitle({ artistName, albumTitle });
-    if (!id) return null;
+  async lookupAlbum(artistName, albumTitle, { signal }, hints) {
+    const id =
+      hints?.mbid ||
+      (await resolveAlbumByArtistAndTitle({ artistName, albumTitle }));
+    // Search can surface provider-only catalogue entries (fork IDs). This
+    // provider only speaks for MusicBrainz; returning a fork id here would
+    // send getAlbumByMbid back into the fork resolver, forever.
+    if (!id || id.startsWith("fork-")) return null;
     const album = await getAlbumByMbid(id, { signal });
+    const release = album.releases[0];
+    const tracks: ProviderTrack[] = (release?.tracks ?? []).map((track, index) => ({
+      title: track.title,
+      artistName: album.artists[0]?.name ?? artistName,
+      albumTitle: album.title,
+      durationMs: track.durationMs,
+      trackNumber: track.trackNumber ?? index + 1,
+      discNumber: track.mediumNumber ?? 1,
+      mbid: track.recordingId || track.id,
+      sources: [
+        {
+          providerId: MUSICBRAINZ_PROVIDER_ID,
+          externalId: track.recordingId || track.id,
+          url: `https://musicbrainz.org/recording/${track.recordingId || track.id}`,
+        },
+      ],
+    }));
     return {
       title: album.title,
       artistName: album.artists[0]?.name ?? artistName,
@@ -77,6 +99,8 @@ export const musicbrainzProvider: MetadataProvider = {
       releaseDate: album.releaseDate,
       coverUrl: album.cover,
       mbid: album.id,
+      trackCount: tracks.length || album.releases[0]?.trackCount || null,
+      tracks,
       sources: [
         {
           providerId: MUSICBRAINZ_PROVIDER_ID,

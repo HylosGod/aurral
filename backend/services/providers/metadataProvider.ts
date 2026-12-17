@@ -1143,50 +1143,28 @@ async function loadPrimaryOrFallbackAlbum(
 async function getForkAlbumById(albumForkId: string): Promise<NormalizedAlbum | null> {
   try {
     const { getForkDb } = await import("../../fork/db/forkDb.ts");
-    const { saveAlbumTracks } = await import("../../fork/metadata/fallbackCache.ts");
+    const { ensureForkAlbumDetails } = await import("../../fork/metadata/resolveAlbum.ts");
     const db = getForkDb();
     const a = db.prepare(`SELECT a.*, ar.name as artist_name, ar.fork_id as artist_fork_id, ar.mbid as artist_mbid
       FROM fork_albums a JOIN fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(albumForkId) as any;
     if (!a) return null;
-    let tracks = db.prepare(`SELECT * FROM fork_tracks WHERE album_fork_id=? ORDER BY track_number, title`).all(albumForkId) as any[];
-    if (tracks.length === 0) {
-      const ref = db.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(albumForkId) as any[];
-      const dz = ref.find((r:any)=>r.provider_id==='deezer');
-      if (dz?.external_id) {
-        try {
-          const { deezerSend } = await import("../apiClients/deezer.ts");
-          const data:any = await deezerSend(`/album/${encodeURIComponent(String(dz.external_id))}`, { timeoutMs: 8000, query: {} });
-          const items = Array.isArray(data?.tracks?.data) ? data.tracks.data : [];
-          if (items.length > 0) {
-            const mapped = items.map((it:any, idx:number) => ({
-              title: String(it?.title ?? "Unknown Track"),
-              artistName: String(it?.artist?.name ?? ""),
-              albumTitle: String(data?.title ?? ""),
-              trackNumber: typeof it?.track_position === 'number' ? it.track_position : (idx+1),
-              durationMs: typeof it?.duration === 'number' ? it.duration * 1000 : null,
-              isrc: it?.isrc ? String(it.isrc) : null,
-              explicit: it?.explicit_lyrics === true ? true : (it?.explicit_content_lyrics === 0 ? false : (it?.explicit_content_lyrics === 1 ? true : null)),
-              sources: [{ providerId: 'deezer', externalId: String(it?.id ?? ''), url: it?.id ? `https://www.deezer.com/track/${it.id}` : null }],
-            }));
-            saveAlbumTracks(db, albumForkId, mapped);
-            tracks = db.prepare(`SELECT * FROM fork_tracks WHERE album_fork_id=? ORDER BY track_number, title`).all(albumForkId) as any[];
-          }
-        } catch {}
-      }
-    }
+    // Ask every enabled metadata provider for details; cached after one pass.
+    const details = await ensureForkAlbumDetails(db, albumForkId);
+    const tracks = details?.tracks ?? [];
     const artistName = String(a.artist_name || "Unknown Artist");
     const artistId = a.artist_mbid ? String(a.artist_mbid) : String(a.artist_fork_id);
-    const cover = a.cover_url ? String(a.cover_url) : null;
-    const mappedTracks = tracks.map((t:any, i:number) => ({
-      id: String(t.fork_id || `${albumForkId}-${i+1}`),
-      recordingId: String(t.fork_id || `${albumForkId}-${i+1}`),
+    const cover = details?.coverUrl ?? (a.cover_url ? String(a.cover_url) : null);
+    const mappedTracks = tracks.map((t, i) => ({
+      id: String(t.forkId || `${albumForkId}-${i+1}`),
+      recordingId: String(t.forkId || `${albumForkId}-${i+1}`),
       oldRecordingIds: [] as string[],
       title: String(t.title || "Unknown Track"),
-      trackNumber: t.track_number ?? (i+1),
-      trackPosition: t.track_number ?? (i+1),
-      mediumNumber: 1,
-      durationMs: typeof t.duration_ms === 'number' ? t.duration_ms : null,
+      trackNumber: t.trackNumber ?? (i+1),
+      trackPosition: t.trackNumber ?? (i+1),
+      mediumNumber: t.discNumber ?? 1,
+      durationMs: t.durationMs ?? null,
       artistId,
+      previewUrl: t.previewUrl ?? null,
     }));
     const release = {
       id: String(albumForkId),

@@ -156,7 +156,7 @@ export function saveAlbumTracks(
   db.transaction(() => {
     db.prepare("DELETE FROM fork_tracks WHERE album_fork_id = ?").run(albumId);
     const insert = db.prepare(
-      "INSERT OR REPLACE INTO fork_tracks (fork_id, album_fork_id, title, track_number, duration_ms, isrc, explicit) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO fork_tracks (fork_id, album_fork_id, title, track_number, disc_number, duration_ms, isrc, explicit, preview_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     for (const track of tracks) {
       const id = trackForkId(albumId, track);
@@ -165,9 +165,11 @@ export function saveAlbumTracks(
         albumId,
         track.title,
         track.trackNumber ?? null,
+        track.discNumber ?? 1,
         track.durationMs ?? null,
         track.isrc ?? null,
         explicitCode(track.explicit, track.cleanEdit),
+        track.previewUrl ?? null,
       );
       saveRefs(db, "track", id, track.sources);
     }
@@ -187,9 +189,11 @@ export function loadAlbumTracks(db: Database.Database, albumId: string): Provide
         title: text(get("title")) ?? "",
         artistName: "",
         trackNumber: num(get("track_number")),
+        discNumber: num(get("disc_number")) ?? 1,
         durationMs: num(get("duration_ms")),
         isrc: text(get("isrc")),
         explicit: decodeExplicit(get("explicit")),
+        previewUrl: text(get("preview_url")),
         sources: loadRefs(db, "track", forkId),
       },
     ];

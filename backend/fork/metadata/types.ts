@@ -39,6 +39,12 @@ export type ProviderSettings = {
 /** Where an entity came from, so merged results stay traceable. */
 export type SourceRef = { providerId: string; externalId: string; url?: string | null };
 
+/** What the caller already knows about the album (cached refs, MBID). */
+export type AlbumLookupHints = {
+  sources?: SourceRef[];
+  mbid?: string | null;
+};
+
 export type ProviderArtist = {
   name: string;
   sortName?: string | null;
@@ -47,6 +53,17 @@ export type ProviderArtist = {
   mbid?: string | null;
   imageUrl?: string | null;
   genres?: string[];
+  sources: SourceRef[];
+};
+
+/** A same-album version (standard, deluxe, expanded, anniversary...). */
+export type ProviderEdition = {
+  id: string;
+  name: string;
+  date?: string | null;
+  trackCount?: number | null;
+  primary?: boolean;
+  tracks?: ProviderTrack[];
   sources: SourceRef[];
 };
 
@@ -60,6 +77,10 @@ export type ProviderAlbum = {
   mbid?: string | null;
   explicit?: boolean | null;
   trackCount?: number | null;
+  /** Filled by providers that can return an album page (not just a search hit). */
+  tracks?: ProviderTrack[];
+  /** Other confident versions of this album, used for the deluxe-by-default merge. */
+  editions?: ProviderEdition[];
   sources: SourceRef[];
 };
 
@@ -69,9 +90,12 @@ export type ProviderTrack = {
   albumTitle?: string | null;
   durationMs?: number | null;
   trackNumber?: number | null;
+  discNumber?: number | null;
   isrc?: string | null;
   mbid?: string | null;
   explicit?: boolean | null;
+  /** 30-second preview when the provider supplies one (Deezer/Spotify). */
+  previewUrl?: string | null;
   sources: SourceRef[];
 };
 
@@ -127,6 +151,7 @@ export type MetadataProvider = {
     artistName: string,
     albumTitle: string,
     ctx: ProviderContext,
+    hints?: AlbumLookupHints,
   ): Promise<ProviderAlbum | null>;
   lookupTrack?(
     artistName: string,

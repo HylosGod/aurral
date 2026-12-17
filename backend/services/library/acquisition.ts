@@ -246,7 +246,8 @@ export async function addArtistCore(
     let genres: string[] = [];
     try { const g = JSON.parse(String(row.genres_json || "[]")); if (Array.isArray(g)) genres = g.filter((x:any)=>typeof x==="string"); } catch {}
     const identityKey = buildIdentityKey("fork-artist", normalizedMbid);
-    const existing = libraryArtistFallback(normalizedMbid);
+    // Prefer the fork-identity row; a legacy mbid:fork-artist row must never win.
+    const existing = libraryArtistFallback(identityKey) ?? libraryArtistFallback(normalizedMbid);
     if (existing) {
       scheduleReleaseMetadataRefresh();
       return libraryArtistFallback(existing.id) ?? existing;
@@ -1393,19 +1394,32 @@ export async function requestAlbumFromSearch(
     addAlbum,
   },
 ) {
-  const [albumMbid, albumName] = requirePair(
+  const [albumReference, albumName] = requirePair(
     input.albumMbid,
     input.albumName,
     "albumMbid and albumName are required",
   );
-  const [artistMbid, artistName] = requirePair(
+  const [artistReference, artistName] = requirePair(
     input.artistMbid,
     input.artistName,
     "artistMbid and artistName are required",
   );
   const user = input.user ?? null;
 
-  const existingAlbum = libraryAlbumForReference(albumMbid);
+  // The UI sends the identifier of the row it is showing. For provider-only
+  // artists/albums that is a fork ID or a numeric library ID, not an MBID.
+  // Resolve those to the canonical metadata reference before metadata lookup.
+  const existingAlbum = libraryAlbumForReference(albumReference);
+  const albumMbid = existingAlbum?.releaseGroupMbid || existingAlbum?.mbid || albumReference;
+  const referencedArtist = deps.getArtist(artistReference);
+  // Keep fork IDs intact: they are the provider-only artist's identity, and
+  // addArtistCore resolves them from fork.db. MBIDs still win when present.
+  const artistMbid =
+    referencedArtist?.mbid ||
+    (artistReference.startsWith("fork-artist-")
+      ? artistReference
+      : String(referencedArtist?.id ?? artistReference));
+
   const { artist, createdArtist } = await resolveArtistForAlbumRequest(
     artistMbid,
     artistName,

@@ -233,4 +233,16 @@ export const FORK_MIGRATIONS: readonly string[] = [
   ALTER TABLE fork_clean_quarantine ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE fork_clean_quarantine ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
   `,
+  // 6: album details come from every enabled metadata provider, not one
+  // hard-coded source. Keep the merged tracklist, preview URL, disc number and
+  // deluxe/expanded candidates beside the cached album so the UI and the
+  // download queue see the same edition.
+  `
+  ALTER TABLE fork_tracks ADD COLUMN disc_number INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE fork_tracks ADD COLUMN preview_url TEXT;
+  ALTER TABLE fork_albums ADD COLUMN editions_json TEXT NOT NULL DEFAULT '[]';
+  -- Set after one all-provider detail pass so a page load does not re-query
+  -- every provider on every request. NULL means "not resolved yet".
+  ALTER TABLE fork_albums ADD COLUMN details_checked_at INTEGER;
+  `,
 ];
