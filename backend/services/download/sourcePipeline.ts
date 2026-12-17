@@ -295,11 +295,11 @@ async function handleAlbumSearch(
   startSearch(job, source);
   const release = await attemptRelease(payload, job);
   if (release && !payload.manualSelection && !job.manualReplacementSearch) {
-    const { trySoundtrackPlaylistConversion } = await import(
-      "../playlists/soundtrackPlaylist.ts"
+    const { trySoundtrackLibraryConversion } = await import(
+      "../library/soundtrackLibrary.ts"
     );
     if (
-      await trySoundtrackPlaylistConversion({
+      await trySoundtrackLibraryConversion({
         job,
         groupJobs: albumGrabJobs(payload),
         manifest: release,
