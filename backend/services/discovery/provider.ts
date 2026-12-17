@@ -326,6 +326,28 @@ const collectUserSeeds = async (user: DiscoveryUser, feedback: DiscoveryFeedback
   const { getChartStarterArtists } = await import("./trendingCharts.ts");
   const limit = getDiscoveryRecommendationSeedLimit();
 
+  // A library artist you actually play ranks above one you merely monitor:
+  // monitoring brings music in, listening decides what comes next.
+  const playcountByName = new Map(
+    [...localHistory, ...favoriteArtists].map((artist) => [
+      String(artist.artistName || artist.name || "")
+        .trim()
+        .toLowerCase(),
+      Number(artist.playcount || 0),
+    ]),
+  );
+  const libraryArtists = [...library.recent, ...library.random]
+    .map((artist) => ({
+      ...artist,
+      playcount:
+        playcountByName.get(
+          String(artist.artistName || artist.name || "")
+            .trim()
+            .toLowerCase(),
+        ) ?? 0,
+    }))
+    .sort((left, right) => (right.playcount ?? 0) - (left.playcount ?? 0));
+
   return selectDiscoverySeeds({
     likedArtists: feedbackArtists(feedback, "more_like_this"),
     historyArtists: interleaveLists<ListenHistoryArtist & { source: string }>(
@@ -334,7 +356,7 @@ const collectUserSeeds = async (user: DiscoveryUser, feedback: DiscoveryFeedback
       favoriteArtists,
       spotifyHistory,
     ),
-    libraryArtists: interleaveLists(library.recent, library.random),
+    libraryArtists,
     starterArtists: getChartStarterArtists(limit),
     limit,
     excludedKeys: buildArtistMatchKeySet([
