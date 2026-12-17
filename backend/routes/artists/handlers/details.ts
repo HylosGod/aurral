@@ -342,8 +342,37 @@ export default new Hono<AppEnv>()
         const imageUrl = artistRow?.image_url ? String(artistRow.image_url) : null;
         let genres: string[] = [];
         try { const g = JSON.parse(String(artistRow?.genres_json || "[]")); if (Array.isArray(g)) genres = g.filter((x: any) => typeof x === "string"); } catch {}
-        const releaseGroups = albumRows.map((a: any) => {
-          const cover = a.cover_url ? String(a.cover_url) : null;
+        // best-effort: upgrade missing/low-res covers from Deezer (fixes wrong Discogs thumbs)
+        const releaseGroups = await Promise.all(albumRows.map(async (a: any) => {
+          let cover = a.cover_url ? String(a.cover_url) : null;
+          const bad = !cover || cover.includes('discogs.com') || /\/(150|250|w:150|h:150)\//.test(cover);
+          if (bad) {
+            try {
+              const refs = forkDb.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(String(a.fork_id)) as any[];
+              let dz = refs.find((r:any)=>r.provider_id==='deezer');
+              const { deezerSend } = await import("../../../services/apiClients/deezer.ts");
+              let deezerAlbumId = dz?.external_id ? String(dz.external_id) : null;
+              if (!deezerAlbumId) {
+                const q = `artist:"${String(artistName).replace(/"/g,'')}" album:"${String(a.title||'').replace(/"/g,'')}"`;
+                const sr:any = await deezerSend(`/search/album`, { timeoutMs: 8000, query: { q, limit: 5 } });
+                const candidates = Array.isArray(sr?.data) ? sr.data : [];
+                const want = String(a.title||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+                const match = candidates.find((c:any)=> String(c?.title||'').toLowerCase().replace(/[^a-z0-9]+/g,'')===want) || candidates[0];
+                if (match?.id) {
+                  deezerAlbumId = String(match.id);
+                  try { forkDb.prepare(`INSERT OR IGNORE INTO fork_source_refs (entity_kind, entity_fork_id, provider_id, external_id, url) VALUES ('album', ?, 'deezer', ?, ?)`).run(String(a.fork_id), deezerAlbumId, `https://www.deezer.com/album/${deezerAlbumId}`); } catch {}
+                }
+                const cCover = match?.cover_xl || match?.cover_big || match?.cover_medium || null;
+                if (cCover) cover = String(cCover);
+              } else {
+                const data:any = await deezerSend(`/album/${encodeURIComponent(deezerAlbumId)}`, { timeoutMs: 8000, query: {} });
+                cover = String(data?.cover_xl || data?.cover_big || data?.cover_medium || cover || '') || cover;
+              }
+              if (cover && cover !== a.cover_url) {
+                try { forkDb.prepare(`UPDATE fork_albums SET cover_url=? WHERE fork_id=?`).run(cover, String(a.fork_id)); } catch {}
+              }
+            } catch {}
+          }
           return {
             id: String(a.fork_id),
             mbid: a.mbid ? String(a.mbid) : String(a.fork_id),
@@ -360,7 +389,7 @@ export default new Hono<AppEnv>()
             images: cover ? [{ kind: "Cover", url: cover }] : [],
             "in-library": false,
           };
-        });
+        }));
         const payload = {
           ...buildArtistBase(artistName, mbid),
           "sort-name": artistRow?.sort_name ? String(artistRow.sort_name) : artistName,
