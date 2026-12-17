@@ -321,7 +321,24 @@ export async function planArtistMonitoring(
     skippedTracks: [],
     topTracksError: null,
   };
-  const artistKey = String((artist as any).mbid || (artist as any).id || "").trim();
+  let artistKey = String((artist as any).mbid || "").trim();
+  if (!artistKey) {
+    const meta = (artist as any).metadata ?? null;
+    const fid = meta && typeof meta === 'object' ? String((meta as any).foreignArtistId || (meta as any).id || '') : '';
+    if (fid.startsWith('fork-artist-')) artistKey = fid;
+  }
+  if (!artistKey) {
+    // numeric-id library artist without mbid: resolve fork id from DB
+    const numId = Number((artist as any).id);
+    if (Number.isFinite(numId) && numId > 0) {
+      try {
+        const row = (db.prepare(`SELECT metadata_json FROM library_artists WHERE id=?`).get(numId) as any);
+        const m = row?.metadata_json ? JSON.parse(String(row.metadata_json)) : null;
+        const fid = m ? String(m.foreignArtistId || m.id || '') : '';
+        if (fid.startsWith('fork-artist-')) artistKey = fid;
+      } catch {}
+    }
+  }
   if (!effective || !artistKey) return plan;
   const { rules } = effective;
   const loaded = await loadArtistReleasesForPlan(artistKey, rules);
