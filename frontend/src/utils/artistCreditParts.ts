@@ -40,5 +40,14 @@ export function artistCreditParts(
   const [lead, ...featuredChunks] = value.split(EXPLICIT_JOINER);
   const parts = [String(lead ?? "")];
   for (const chunk of featuredChunks) parts.push(...chunk.split(FEATURED_LIST));
-  return unique(parts);
+  const conservative = unique(parts);
+  // No MBIDs to confirm a comma list: "Metro Boomin, A$AP Rocky & Roisee" is
+  // clearly several names, "Earth, Wind & Fire" is one. Real names usually
+  // have two words; band names like "Earth" do not.
+  if (conservative.length === 1 && (value.match(/,/g) ?? []).length >= 2) {
+    const attempt = unique(value.split(FULL_LIST));
+    const wordy = attempt.filter((part) => part.trim().split(/\s+/).length >= 2).length;
+    if (attempt.length > 1 && wordy * 2 >= attempt.length) return attempt;
+  }
+  return conservative;
 }

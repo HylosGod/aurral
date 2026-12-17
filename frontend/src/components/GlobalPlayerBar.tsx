@@ -673,7 +673,7 @@ function NowPlayingSheetMeta({
       ) : null}
       {artistLabel || albumLabel ? (
         <p className="now-playing__subtitle">
-          <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={artistMbids} />
+          <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={(currentTrack.artistMbids ?? []).map((mbid) => String(mbid))} />
           {artistLabel && albumLabel ? " · " : null}
           <PlayerMetaLink label={albumLabel} path={albumLink} />
         </p>
@@ -1150,7 +1150,7 @@ function DesktopPlayerTrackInfo({
         </div>
         {artistLabel || albumLabel ? (
           <span className="global-player__subtitle">
-            <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={artistMbids} />
+            <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={(currentTrack.artistMbids ?? []).map((mbid) => String(mbid))} />
             {artistLabel && albumLabel ? " · " : null}
             <PlayerMetaLink label={albumLabel} path={albumLink} />
           </span>
