@@ -5,7 +5,9 @@ import {
   Navigate,
   Outlet,
   Route,
+  useLocation,
   useOutletContext,
+  useParams,
 } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import {
@@ -61,6 +63,20 @@ function eagerLazy<Props extends object>(
 
 function ActivityRootRedirect() {
   return <Navigate to={buildActivityPath(DEFAULT_ACTIVITY_VIEW)} replace />;
+}
+
+// An artist opens straight on the full discography; the overview stays at
+// /artist/:mbid/overview for anyone who asks for it explicitly.
+function ArtistRootRedirect() {
+  const { mbid } = useParams();
+  const location = useLocation();
+  return (
+    <Navigate
+      to={`/artist/${encodeURIComponent(mbid ?? "")}/albums`}
+      replace
+      state={location.state}
+    />
+  );
 }
 
 const Login = lazy(() => import("./pages/Login"));
@@ -460,7 +476,8 @@ const appRoutes = createRoutesFromElements(
           path="/artist/:mbid/appears-on"
           element={<ArtistReleaseListPage mode="appearsOn" />}
         />
-        <Route path="/artist/:mbid" element={<ArtistDetailsPage />} />
+        <Route path="/artist/:mbid" element={<ArtistRootRedirect />} />
+        <Route path="/artist/:mbid/overview" element={<ArtistDetailsPage />} />
         <Route path="/label/:mbid" element={<LabelPage />} />
         <Route path="/wrapped" element={<WrappedPage />} />
         <Route path="/friends/:handle" element={<FriendPage />} />
