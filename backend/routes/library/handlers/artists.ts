@@ -58,7 +58,7 @@ export default new Hono<AppEnv>()
   .get("/artists/:mbid/monitoring", noCache, async (c) => {
     try {
       const mbid = c.req.param("mbid");
-      if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+      if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
       return c.json(libraryManager.getArtistMonitoring(mbid), 200);
     } catch (error) {
       return c.json(
@@ -69,13 +69,13 @@ export default new Hono<AppEnv>()
   })
   .get("/artists/:mbid/queue", noCache, (c) => {
     const mbid = c.req.param("mbid");
-    if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+    if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     return c.json({ tracks: artistQueueTracks(mbid) }, 200);
   })
   .get("/artists/:mbid", cacheFor(120), async (c) => {
     try {
       const mbid = c.req.param("mbid");
-      if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+      if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
       const artist = await libraryManager.getArtist(mbid);
       if (!artist) return c.json({ error: "Artist not found" }, 404);
       return c.json({ ...artist, added: artist.addedAt }, 200);
@@ -101,10 +101,11 @@ export default new Hono<AppEnv>()
         if (!mbid || !artistName) {
           return c.json({ error: "foreignArtistId and artistName are required" }, 400);
         }
-        if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+        const isForkArtist = mbid.startsWith("fork-artist-");
+        if (!isForkArtist && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
 
-        const existingArtist = libraryManager.getArtist(mbid);
-        if (existingArtist?.id) {
+        const existingArtist = isForkArtist ? null : libraryManager.getArtist(mbid);
+        if (!isForkArtist && existingArtist?.id) {
           return c.json(
             {
               queued: false,
@@ -119,7 +120,8 @@ export default new Hono<AppEnv>()
           user,
           monitoring,
           albumOnly: Boolean(releaseGroupMbid),
-        });
+          source: isForkArtist ? "fork" : undefined,
+        } as any);
         if (isFailure(artist)) {
           logger.error("library", `Failed to add artist ${artistName}:`, {
             message: artist.error,
@@ -151,7 +153,7 @@ export default new Hono<AppEnv>()
     async (c) => {
       try {
         const mbid = c.req.param("mbid");
-        if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+        if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
         const artist = await libraryManager.setArtistMonitoring(mbid, {
           ...c.req.valid("json"),
           user: c.var.user,

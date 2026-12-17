@@ -237,6 +237,43 @@ export async function addArtistCore(
   if (!normalizedMbid || !requestedName) {
     return { error: "artist MBID and name are required", statusCode: 400 };
   }
+  if (normalizedMbid.startsWith("fork-artist-")) {
+    const { getForkDb } = await import("../../fork/db/forkDb.ts");
+    const row = (getForkDb().prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(normalizedMbid) as any);
+    if (!row) return { error: "Artist not found in fork catalog", statusCode: 404, code: "artist_not_found" } as LibraryFailure;
+    const name = String(row.name || requestedName || "Unknown Artist").trim();
+    const imageUrl = row.image_url ? String(row.image_url) : null;
+    let genres: string[] = [];
+    try { const g = JSON.parse(String(row.genres_json || "[]")); if (Array.isArray(g)) genres = g.filter((x:any)=>typeof x==="string"); } catch {}
+    const identityKey = buildIdentityKey("fork-artist", normalizedMbid);
+    const existing = libraryArtistFallback(normalizedMbid);
+    if (existing) {
+      scheduleReleaseMetadataRefresh();
+      return libraryArtistFallback(existing.id) ?? existing;
+    }
+    const artist = db.transaction(() =>
+      upsertLibraryArtist({
+        identityKey,
+        mbid: row.mbid ? String(row.mbid) : null,
+        name,
+        metadata: {
+          id: normalizedMbid,
+          foreignArtistId: normalizedMbid,
+          name,
+          image: imageUrl,
+          images: imageUrl ? [{ type: "image", image: imageUrl, thumbnails: { small: imageUrl, large: imageUrl } }] : [],
+          genres,
+          added: new Date().toISOString(),
+          monitored: false,
+          librarySource: "fork",
+        },
+      }),
+    ).immediate();
+    setLibraryManagement({ entityKind: "artist", entityId: artist.id, monitorMode: "none" });
+    invalidateLibraryQueryCache();
+    scheduleReleaseMetadataRefresh();
+    return libraryArtistFallback(artist.id) ?? { error: "Artist was added but could not be read back", statusCode: 500 };
+  }
   const resolvedMonitoring = resolveMonitoringRequest(options.monitoring);
   if (isLibraryFailure(resolvedMonitoring)) return resolvedMonitoring;
 
