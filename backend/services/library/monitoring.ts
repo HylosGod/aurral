@@ -321,12 +321,13 @@ export async function planArtistMonitoring(
     skippedTracks: [],
     topTracksError: null,
   };
-  if (!effective || !artist.mbid) return plan;
+  const artistKey = String((artist as any).mbid || (artist as any).id || "").trim();
+  if (!effective || !artistKey) return plan;
   const { rules } = effective;
-  const loaded = await loadArtistReleasesForPlan(artist.mbid, rules);
+  const loaded = await loadArtistReleasesForPlan(artistKey, rules);
   if (isLibraryFailure(loaded)) return loaded;
 
-  const exclusions = indexArtistExclusions(artist.mbid);
+  const exclusions = indexArtistExclusions(artistKey);
   const candidates: { release: AurralRelease; existing: boolean; complete: boolean }[] = [];
   for (const release of selectMonitoredReleases(loaded.releases, rules, effective)) {
     const verdict = classifyReleaseCandidate(release.id, rules, exclusions);
@@ -368,7 +369,7 @@ export async function planArtistMonitoring(
     });
   }
 
-  if (rules.topTracks > 0) await planTopTracks(artist, rules, plan, exclusions, plannedTitles);
+  if (rules.topTracks > 0 && !String(artistKey).startsWith("fork-artist-")) await planTopTracks(artist, rules, plan, exclusions, plannedTitles);
   return plan;
 }
 
@@ -378,9 +379,10 @@ function enqueueMonitoringApply(
   plan: MonitoringPlan,
 ) {
   if (plan.releases.length === 0 && plan.topTracks.length === 0) return false;
+  const artistKey = String((artist as any).mbid || (artist as any).id || "").trim();
   enqueueSystemTask({
     kind: "aurral-monitoring-apply",
-    artistMbid: artist.mbid,
+    artistMbid: artistKey,
     token: monitoringToken(effective),
     releaseGroups: plan.releases.map(({ id, title }) => ({ id, title })),
     topTracks: plan.topTracks,
@@ -685,7 +687,8 @@ export async function reconcileMonitoring(
   );
   const artists = monitoredArtists.flatMap(([artistId, entry]) => {
     const artist = libraryArtistFallback(artistId);
-    return artist?.mbid ? [{ artist, mbid: artist.mbid, entry }] : [];
+    const mbid = String((artist as any)?.mbid || (artist as any)?.id || "").trim();
+    return artist && mbid ? [{ artist, mbid, entry }] : [];
   });
   const announced = await loadFreshReleasesByArtist(artists.map(({ mbid }) => mbid));
   let queuedAlbums = 0;
@@ -695,8 +698,8 @@ export async function reconcileMonitoring(
   for (const { artist, mbid, entry } of artists) {
     const effective = resolveArtistMonitoring(entry.monitorRules, defaults);
     if (!effective) continue;
-    await refreshAnnouncedReleases(mbid, effective, announced);
-    const plan = await planFn(artist, effective);
+    if (!mbid.startsWith("fork-artist-")) await refreshAnnouncedReleases(mbid, effective, announced);
+    const plan = await planFn({ ...(artist as any), mbid } as any, effective);
     if (isLibraryFailure(plan)) {
       failedArtists += 1;
       continue;
