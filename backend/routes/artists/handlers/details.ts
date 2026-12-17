@@ -428,21 +428,38 @@ export default new Hono<AppEnv>()
       if (mbid.startsWith("fork-artist-")) {
         const { getForkDb } = await import("../../../fork/db/forkDb.ts");
         const forkDb = getForkDb();
-        const row = forkDb.prepare("SELECT name FROM fork_artists WHERE fork_id = ?").get(mbid) as { name?: string } | undefined;
-        if (!row?.name) return c.json({ error: "Artist not found" }, 404);
-        if (c.req.valid("query").refresh === "true") {
+        const resolveCatalog = async (artistName: string, refresh: boolean) => {
           // Re-query every enabled provider and rewrite the cached catalog.
           const [{ createProviderRegistry }, { resolveArtistCatalog }] = await Promise.all([
             import("../../../fork/metadata/index.ts"),
             import("../../../fork/metadata/fallback.ts"),
           ]);
-          await resolveArtistCatalog(createProviderRegistry(), String(row.name), {
+          await resolveArtistCatalog(createProviderRegistry(), artistName, {
             cacheDb: forkDb,
-            refresh: true,
+            refresh,
           }).catch(() => null);
+        };
+        let forkId = mbid;
+        let row = forkDb.prepare("SELECT name FROM fork_artists WHERE fork_id = ?").get(forkId) as { name?: string } | undefined;
+        // A library artist without an MBID reaches the hero page by name.
+        if (!row?.name && forkId.startsWith("fork-artist-name:")) {
+          const requestedName = decodeURIComponent(forkId.slice("fork-artist-name:".length)).trim();
+          if (!requestedName) return c.json({ error: "Artist not found" }, 404);
+          await resolveCatalog(requestedName, true);
+          const found = forkDb
+            .prepare("SELECT fork_id, name FROM fork_artists WHERE lower(name) = lower(?) ORDER BY refreshed_at DESC LIMIT 1")
+            .get(requestedName) as { fork_id?: string; name?: string } | undefined;
+          if (found?.fork_id) {
+            forkId = String(found.fork_id);
+            row = found;
+          }
         }
-        const artistRow = forkDb.prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(mbid) as any;
-        const albumRows = forkDb.prepare("SELECT * FROM fork_albums WHERE artist_fork_id = ? ORDER BY release_date desc, title").all(mbid) as any[];
+        if (!row?.name) return c.json({ error: "Artist not found" }, 404);
+        if (c.req.valid("query").refresh === "true") {
+          await resolveCatalog(String(row.name), true);
+        }
+        const artistRow = forkDb.prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(forkId) as any;
+        const albumRows = forkDb.prepare("SELECT * FROM fork_albums WHERE artist_fork_id = ? ORDER BY release_date desc, title").all(forkId) as any[];
         const artistName = String(artistRow?.name || row.name);
         const imageUrl = artistRow?.image_url ? String(artistRow.image_url) : null;
         let genres: string[] = [];
@@ -491,9 +508,9 @@ export default new Hono<AppEnv>()
             "first-release-date": a.release_date ? String(a.release_date) : null,
             "release-count": 0,
             "total-track-count": a.track_count ?? null,
-            "artist-id": mbid,
+            "artist-id": forkId,
             "artist-name": artistName,
-            artists: [{ id: mbid, name: artistName }],
+            artists: [{ id: forkId, name: artistName }],
             images: cover ? [{ kind: "Cover", url: cover }] : [],
             "in-library": false,
           };
@@ -505,7 +522,7 @@ export default new Hono<AppEnv>()
             `SELECT provider_id, external_id, url FROM fork_source_refs
              WHERE entity_kind='artist' AND entity_fork_id=? ORDER BY provider_id`,
           )
-          .all(mbid) as { provider_id: string; external_id: string; url: string | null }[];
+          .all(forkId) as { provider_id: string; external_id: string; url: string | null }[];
         const deezerRef = artistRefs.find((ref) => ref.provider_id === "deezer");
         const providerArtist = {
           name: artistName,
@@ -596,7 +613,7 @@ export default new Hono<AppEnv>()
                WHERE identity_key = ? OR json_extract(metadata_json, '$.id') = ? OR mbid = ?
                ORDER BY id LIMIT 1`,
             )
-            .get(`fork-artist:${mbid}`, mbid, artistRow?.mbid ?? "") as
+            .get(`fork-artist:${forkId}`, forkId, artistRow?.mbid ?? "") as
             | { id: number }
             | undefined;
           const rows = lib
@@ -680,7 +697,7 @@ export default new Hono<AppEnv>()
         }
 
         const payload = {
-          ...buildArtistBase(artistName, mbid),
+          ...buildArtistBase(artistName, forkId),
           "sort-name": artistRow?.sort_name ? String(artistRow.sort_name) : artistName,
           disambiguation: "Source: external metadata provider (not in MusicBrainz)",
           type: "Artist",

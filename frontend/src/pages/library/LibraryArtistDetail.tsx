@@ -289,16 +289,13 @@ export function LibraryArtistDetail({
     ...libraryArtistPlaysQueryOptions(String(artist.id)),
     enabled: topTracks !== null && !hasMbid(artist),
   });
-  // An artist with a MusicBrainz ID has the full artist page: go there
-  // directly instead of showing the small library-only page first.
-  if (hasMbid(artist)) {
-    return (
-      <Navigate
-        to={`/artist/${encodeURIComponent(artist.mbid)}`}
-        replace
-        state={actions.discoverArtistState(artist)}
-      />
-    );
+  // The full artist page is the standard page, provider-backed when
+  // MusicBrainz has no artist: never gate it on an MBID.
+  const discoveryTarget = hasMbid(artist)
+    ? `/artist/${encodeURIComponent(artist.mbid)}`
+    : `/artist/fork-artist-name:${encodeURIComponent(artist.name || "")}`;
+  if (artist.name) {
+    return <Navigate to={discoveryTarget} replace state={actions.discoverArtistState(artist)} />;
   }
   const name = artist.name || "Unknown Artist";
   const { owned, releases, sections } = buildArtistSections(
