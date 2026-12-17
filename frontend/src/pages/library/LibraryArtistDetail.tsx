@@ -20,6 +20,7 @@ import {
   type LibraryAlbum,
   type LibraryArtist,
 } from "../../utils/libraryPageData.ts";
+import { containedSingleAlbumIds } from "../../utils/containedSingles.ts";
 import {
   LIBRARY_SOURCE,
   type LibraryActions,
@@ -165,14 +166,24 @@ function ArtistDetailHero({
   );
 }
 
-function buildArtistSections(artist: LibraryArtist, albums: LibraryAlbum[]) {
+function buildArtistSections(
+  artist: LibraryArtist,
+  albums: LibraryAlbum[],
+  getAlbumTracks: (album: LibraryAlbum) => { id: string | number }[],
+) {
+  const contained = containedSingleAlbumIds(albums, getAlbumTracks);
   const owned = albums
     .filter((album) => String(album.artistId) === String(artist.id))
+    .filter((album) => !contained.has(String(album.id)))
     .sort(newestReleaseFirst);
   const { mbid } = artist;
   const appearsOn = mbid
     ? albums
-        .filter((album) => !owned.includes(album) && album.creditedArtistMbids?.includes(mbid))
+        .filter(
+          (album) =>
+            String(album.artistId) !== String(artist.id) &&
+            album.creditedArtistMbids?.includes(mbid),
+        )
         .sort(newestReleaseFirst)
     : [];
   const releases = owned.filter((album) => !isSingle(album));
@@ -218,7 +229,11 @@ export function LibraryArtistDetail({
     enabled: topTracks !== null,
   });
   const name = artist.name || "Unknown Artist";
-  const { owned, releases, sections } = buildArtistSections(artist, albums);
+  const { owned, releases, sections } = buildArtistSections(
+    artist,
+    albums,
+    actions.getAlbumTracks,
+  );
   const tracks = owned.flatMap(actions.getAlbumTracks);
   const playable = tracks.some((track) => firstAvailableFile(track));
   const trackTotal = new Set(

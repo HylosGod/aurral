@@ -70,6 +70,7 @@ import {
   favoriteId,
   firstAvailableFile,
 } from "../utils/libraryPageData.ts";
+import { containedSingleAlbumIds } from "../utils/containedSingles.ts";
 import { describeAlbumStatus, shouldPollAlbumStatuses } from "../utils/albumStatus.ts";
 import { useArtistMonitoring } from "../components/ArtistMonitoringButtons";
 import { LIBRARY_VIEWS } from "../navigation/libraryNavConfig";
@@ -1672,16 +1673,22 @@ function useLibraryCollections({
       ),
     [library.artists, normalizedQuery, selectedGenre],
   );
+  // Singles whose every track is already on an album are hidden, not deleted.
+  const containedSingles = useMemo(
+    () => containedSingleAlbumIds(library.albums, getAlbumTracks),
+    [getAlbumTracks, library.albums],
+  );
   const filteredAlbums = useMemo(
     () =>
       library.albums.filter((album) => {
+        if (containedSingles.has(String(album.id))) return false;
         const artist = getArtistForAlbum(album);
         return (
           hasGenre(selectedGenre, artist, album) &&
           entityMatches({ ...album, artistName: artist?.name }, normalizedQuery)
         );
       }),
-    [getArtistForAlbum, library.albums, normalizedQuery, selectedGenre],
+    [containedSingles, getArtistForAlbum, library.albums, normalizedQuery, selectedGenre],
   );
   const ownedLibraryTracks = useMemo(
     () => library.tracks.filter((track) => firstAvailableFile(track)),
