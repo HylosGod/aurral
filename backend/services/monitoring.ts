@@ -308,17 +308,15 @@ export async function listArtistReleases(artistMbid: string, rules: MonitorRules
   if (String(artistMbid || "").startsWith("fork-artist-")) {
     const { getForkDb } = await import("../fork/db/forkDb.ts");
     const rows = (getForkDb().prepare(
-      `SELECT fork_id, title, primary_type, secondary_types_json, release_date, track_count FROM fork_albums WHERE artist_fork_id=? ORDER BY release_date desc`
+      `SELECT fork_id, title, primary_type, release_date, track_count FROM fork_albums WHERE artist_fork_id=? ORDER BY release_date desc`
     ).all(String(artistMbid)) as any[]);
     return rows.map((r:any) => {
-      let secondary: string[] = [];
-      try { const v = JSON.parse(String(r.secondary_types_json || "[]")); if (Array.isArray(v)) secondary = v.filter((x:any)=>typeof x==="string"); } catch {}
       return {
         id: String(r.fork_id),
         title: String(r.title || "Untitled Release"),
         type: String(r.primary_type || "Album"),
         typeKnown: true,
-        secondaryTypes: secondary,
+        secondaryTypes: [] as string[],
         releaseStatuses: ["official"],
         firstReleaseDate: r.release_date ? String(r.release_date) : null,
         trackCount: typeof r.track_count === 'number' ? r.track_count : null,

@@ -425,6 +425,44 @@ export default new Hono<AppEnv>()
         } catch {}
       }
       const a = db.prepare(`SELECT a.title as album_title, ar.name as artist_name FROM fork_albums a join fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(mbid) as any;
+      // Discogs fallback for Discogs-only albums (no Deezer match)
+      if (tracks.length === 0) {
+        try {
+          const refs = db.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(mbid) as any[];
+          const disc = refs.find((r: any) => r.provider_id === "discogs");
+          const ext = disc?.external_id ? String(disc.external_id) : "";
+          const m = ext.match(/^(master|release):(\d+)$/);
+          if (m) {
+            const { providerSettingsStore } = await import("../../../fork/db/providerSettings.ts");
+            const cfg = providerSettingsStore().readDecrypted("discogs") as any;
+            const token = cfg?.token ? String(cfg.token) : "";
+            const headers: Record<string, string> = { "User-Agent": "AurralFork/1.0", "Accept": "application/json" };
+            if (token) headers["Authorization"] = `Discogs token=${token}`;
+            const url = m[1] === "master" ? `https://api.discogs.com/masters/${m[2]}` : `https://api.discogs.com/releases/${m[2]}`;
+            const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) } as any);
+            if (res.ok) {
+              const data: any = await res.json();
+              const tracklist = Array.isArray(data?.tracklist) ? data.tracklist : [];
+              const flat = tracklist.filter((t: any) => String(t?.type_ || "track") === "track" && t?.title);
+              const insT = db.prepare(`INSERT OR IGNORE INTO fork_tracks (fork_id, album_fork_id, title, track_number, disc_number, duration_ms, isrc) VALUES (?,?,?,?,?,?,?)`);
+              let pos = 0;
+              for (const t of flat) {
+                pos += 1;
+                const durStr = String(t?.duration || "").trim();
+                let durMs: number | null = null;
+                const dm = durStr.match(/^([0-9]+):([0-9]{2})$/);
+                if (dm) durMs = (Number(dm[1]) * 60 + Number(dm[2])) * 1000;
+                const trackNo = t?.position ? (parseInt(String(t.position).replace(/[^0-9]/g, ""), 10) || pos) : pos;
+                const forkTrackId = `fork-track-${Buffer.from(`discogs:${m[1]}:${m[2]}:${pos}:${t.title}`).toString("hex").slice(0,16)}`;
+                insT.run(forkTrackId, mbid, String(t.title || "Unknown"), trackNo, 1, durMs, null);
+              }
+              const cover = (Array.isArray(data?.images) && data.images[0]?.uri) ? String(data.images[0].uri) : null;
+              if (cover || flat.length) db.prepare(`UPDATE fork_albums SET cover_url=COALESCE(?, cover_url), track_count=CASE WHEN ? > 0 THEN ? ELSE track_count END, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE fork_id=?`).run(cover, flat.length, flat.length, mbid);
+              tracks = db.prepare(`SELECT fork_id, title, track_number, disc_number, duration_ms, isrc FROM fork_tracks WHERE album_fork_id=? ORDER BY disc_number, track_number, rowid`).all(mbid) as any[];
+            }
+          }
+        } catch {}
+      }
       // attach Deezer previews so the web UI can play 30s snippets
       let previewByKey = new Map<string, string>();
       try {
@@ -434,18 +472,20 @@ export default new Hono<AppEnv>()
           const { deezerSend } = await import("../../../services/apiClients/deezer.ts");
           const data:any = await deezerSend(`/album/${encodeURIComponent(String(dz.external_id))}`, { timeoutMs: 8000, query: {} });
           const items = Array.isArray(data?.tracks?.data) ? data.tracks.data : [];
-          for (const it of items) {
+          items.forEach((it: any, idx: number) => {
             const p = it?.preview ? String(it.preview) : null;
-            if (!p) continue;
+            if (!p) return;
             if (it?.isrc) previewByKey.set(`isrc:${String(it.isrc)}`, p);
             if (it?.id) previewByKey.set(`id:${String(it.id)}`, p);
-            if (it?.track_position != null) previewByKey.set(`pos:${Number(it.track_position)}`, p);
-          }
+            const pos = it?.track_position != null ? Number(it.track_position) : (idx + 1);
+            previewByKey.set(`pos:${pos}`, p);
+            previewByKey.set(`idx:${idx}`, p);
+          });
         }
       } catch {}
       return c.json(tracks.map((t:any, i:number) => {
         const pos = t.track_number ?? (i+1);
-        const preview = (t.isrc && previewByKey.get(`isrc:${t.isrc}`)) || previewByKey.get(`pos:${pos}`) || null;
+        const preview = (t.isrc && previewByKey.get(`isrc:${t.isrc}`)) || previewByKey.get(`pos:${pos}`) || previewByKey.get(`idx:${i}`) || null;
         return {
           id: String(t.fork_id || `${mbid}-${i+1}`),
           title: String(t.title || "Unknown Track"),
@@ -497,15 +537,18 @@ export default new Hono<AppEnv>()
           const { deezerSend } = await import("../../../services/apiClients/deezer.ts");
           const data:any = await deezerSend(`/album/${encodeURIComponent(String(dz.external_id))}`, { timeoutMs: 8000, query: {} });
           const items = Array.isArray(data?.tracks?.data) ? data.tracks.data : [];
-          for (const it of items) {
+          items.forEach((it: any, idx: number) => {
             const key = String(it?.isrc || it?.id || it?.title || "");
             const preview = it?.preview ? String(it.preview) : null;
             if (preview) previews[key] = { preview_url: preview, previewProvider: "deezer", previewTrackId: it?.id ? String(it.id) : undefined };
-          }
+            // also expose index-based key
+            if (preview) previews[`idx:${idx}`] = { preview_url: preview, previewProvider: "deezer", previewTrackId: it?.id ? String(it.id) : undefined };
+          });
           // also map by stored fork track ids
           const stored = db.prepare(`SELECT fork_id, isrc, title, track_number FROM fork_tracks WHERE album_fork_id=?`).all(mbid) as any[];
-          for (const t of stored) {
-            const match = items.find((it:any) => (t.isrc && it?.isrc === t.isrc) || (Number(it?.track_position) === Number(t.track_number)));
+          for (let i = 0; i < stored.length; i++) {
+            const t: any = stored[i];
+            const match = items.find((it:any) => (t.isrc && it?.isrc === t.isrc) || (it?.track_position != null && Number(it.track_position) === Number(t.track_number))) || items[i] || items[(Number(t.track_number) || (i+1)) - 1];
             const preview = match?.preview ? String(match.preview) : null;
             if (preview) previews[String(t.fork_id)] = { preview_url: preview, previewProvider: "deezer", previewTrackId: match?.id ? String(match.id) : undefined };
           }
