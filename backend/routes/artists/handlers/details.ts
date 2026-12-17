@@ -498,19 +498,201 @@ export default new Hono<AppEnv>()
             "in-library": false,
           };
         }));
+        // The standard artist page, filled from the providers: popular
+        // tracks, fans also like, appeared on and the About biography.
+        const artistRefs = forkDb
+          .prepare(
+            `SELECT provider_id, external_id, url FROM fork_source_refs
+             WHERE entity_kind='artist' AND entity_fork_id=? ORDER BY provider_id`,
+          )
+          .all(mbid) as { provider_id: string; external_id: string; url: string | null }[];
+        const deezerRef = artistRefs.find((ref) => ref.provider_id === "deezer");
+        const providerArtist = {
+          name: artistName,
+          mbid: artistRow?.mbid ? String(artistRow.mbid) : null,
+          imageUrl,
+          genres,
+          sources: artistRefs.map((ref) => ({
+            providerId: String(ref.provider_id),
+            externalId: String(ref.external_id),
+            url: ref.url ? String(ref.url) : null,
+          })),
+        };
+
+        let topTracks: {
+          id: string;
+          title: string;
+          duration_ms: number | null;
+          album: string | null;
+          albumMbid: string | null;
+          trackMbid: string | null;
+          artworkUrl: string | null;
+          preview_url: string | null;
+        }[] = [];
+        try {
+          const { deezerGetArtistTopTrackList } = await import(
+            "../../../services/apiClients/deezer.ts"
+          );
+          const list = await deezerGetArtistTopTrackList(artistName, {
+            limit: 20,
+            deezerArtistId: deezerRef?.external_id ?? null,
+          });
+          topTracks = list.map((track) => ({
+            id: `deezer:${artistName}:${track.name}`,
+            title: track.name,
+            duration_ms: track.durationMs ?? null,
+            album: track.albumName ?? null,
+            albumMbid: null,
+            trackMbid: null,
+            artworkUrl: track.artworkUrl ? buildImageProxyUrl(track.artworkUrl) : null,
+            preview_url: track.previewUrl ?? null,
+          }));
+        } catch {
+          topTracks = [];
+        }
+
+        let similar: { id: string; name: string; image: string | null; match: number }[] = [];
+        try {
+          if (deezerRef?.external_id) {
+            const [{ deezerGetRelatedArtists }, { searchArtists }] = await Promise.all([
+              import("../../../services/apiClients/deezer.ts"),
+              import("../../../services/providers/metadataProvider.ts"),
+            ]);
+            const related = (
+              await deezerGetRelatedArtists(deezerRef.external_id, { limit: 10 })
+            ).slice(0, 8);
+            const resolved = await Promise.all(
+              related.map(async (entry) => {
+                const found = await searchArtists(entry.name, { limit: 3 }).catch(() => ({
+                  items: [],
+                }));
+                const match =
+                  found.items.find(
+                    (candidate) => candidate.name.toLowerCase() === entry.name.toLowerCase(),
+                  ) ?? found.items[0];
+                return match
+                  ? {
+                      id: match.id,
+                      name: match.name,
+                      image: entry.image ? buildImageProxyUrl(entry.image) : null,
+                      match: 75,
+                    }
+                  : null;
+              }),
+            );
+            similar = resolved.flatMap((entry) => (entry ? [entry] : []));
+          }
+        } catch {
+          similar = [];
+        }
+
+        let appearedOn: Record<string, unknown>[] = [];
+        try {
+          const { aurralDb } = await import("../../../fork/libraryGlue.ts");
+          const lib = aurralDb();
+          const ownArtist = lib
+            .prepare(
+              `SELECT id FROM library_artists
+               WHERE identity_key = ? OR json_extract(metadata_json, '$.id') = ? OR mbid = ?
+               ORDER BY id LIMIT 1`,
+            )
+            .get(`fork-artist:${mbid}`, mbid, artistRow?.mbid ?? "") as
+            | { id: number }
+            | undefined;
+          const rows = lib
+            .prepare(
+              `SELECT DISTINCT album.id, album.title, album.release_group_mbid, album.mbid,
+                      album.release_date, album.metadata_json,
+                      owner.name AS album_artist, owner.mbid AS album_artist_mbid,
+                      owner.id AS album_artist_id
+               FROM library_albums AS album
+               JOIN library_artists AS owner ON owner.id = album.artist_id
+               JOIN library_album_tracks AS link ON link.album_id = album.id
+               JOIN library_tracks AS track ON track.id = link.track_id
+               WHERE album.artist_id != ?
+                 AND (
+                   track.artist_name LIKE ?
+                   OR EXISTS (
+                     SELECT 1 FROM library_album_credits AS credit
+                     WHERE credit.album_id = album.id
+                       AND credit.artist_mbid IN (
+                         ?, (SELECT mbid FROM library_artists WHERE name = ? AND mbid IS NOT NULL)
+                       )
+                   )
+                 )
+               ORDER BY album.release_date DESC
+               LIMIT 40`,
+            )
+            .all(
+              ownArtist?.id ?? -1,
+              `%${artistName}%`,
+              artistRow?.mbid ?? "",
+              artistName,
+            ) as Record<string, unknown>[];
+          appearedOn = rows.flatMap((entry) => {
+            const id = String(entry.release_group_mbid || entry.mbid || "");
+            if (!id) return [];
+            let cover: string | null = null;
+            try {
+              const images: unknown = JSON.parse(String(entry.metadata_json || "{}"))?.images;
+              const first = Array.isArray(images) ? images[0] : null;
+              const url =
+                first && typeof first === "object"
+                  ? ((first as { url?: unknown }).url ?? (first as { image?: unknown }).image)
+                  : null;
+              if (typeof url === "string" && url) cover = buildImageProxyUrl(url);
+            } catch {
+              cover = null;
+            }
+            const ownerName = String(entry.album_artist || "Unknown Artist");
+            const ownerId = String(entry.album_artist_mbid || entry.album_artist_id || "");
+            return [
+              {
+                id,
+                title: String(entry.title || "Untitled release"),
+                "first-release-date": entry.release_date ? String(entry.release_date) : null,
+                "primary-type": "Album",
+                "secondary-types": [],
+                rating: null,
+                listenerCount: null,
+                coverUrl: cover,
+                "artist-credit": [{ name: ownerName, artist: { id: ownerId, name: ownerName } }],
+                releases: [],
+              },
+            ];
+          });
+        } catch {
+          appearedOn = [];
+        }
+
+        let overview = "";
+        try {
+          const { createProviderRegistry } = await import("../../../fork/metadata/index.ts");
+          const bios = await createProviderRegistry().queryAll(
+            "artistBio",
+            (provider, ctx) => provider.getArtistBio?.(providerArtist, ctx) ?? Promise.resolve(null),
+          );
+          overview = bios.flatMap((outcome) =>
+            outcome.ok && outcome.value ? [String(outcome.value)] : [],
+          )[0] ?? "";
+        } catch {
+          overview = "";
+        }
+
         const payload = {
           ...buildArtistBase(artistName, mbid),
           "sort-name": artistRow?.sort_name ? String(artistRow.sort_name) : artistName,
           disambiguation: "Source: external metadata provider (not in MusicBrainz)",
           type: "Artist",
+          overview,
           tags: genres.map((g) => ({ name: g, count: 0 })),
           genres,
           images: imageUrl ? [{ type: "image", image: imageUrl, thumbnails: { small: imageUrl, large: imageUrl } }] : [],
-          similar: [],
-          topTracks: [],
+          similar,
+          topTracks,
           "release-groups": releaseGroups,
-          "appears-on-release-groups": [],
-          "appears-on-has-more": false,
+          "appears-on-release-groups": appearedOn,
+          "appears-on-has-more": appearedOn.length > 24,
           "release-group-count": releaseGroups.length,
           "release-count": 0,
           "recording-count": 0,

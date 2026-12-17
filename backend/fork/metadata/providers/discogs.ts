@@ -188,7 +188,15 @@ export function createDiscogsProvider({ fetchFn }: { fetchFn?: FetchFn } = {}): 
     displayName: "Discogs",
     description:
       "Community release database. Strong for mixtapes, vinyl, and small-label releases.",
-    capabilities: ["artistSearch", "artistCatalog", "albumLookup", "trackLookup", "art", "genres"],
+    capabilities: [
+      "artistSearch",
+      "artistCatalog",
+      "artistBio",
+      "albumLookup",
+      "trackLookup",
+      "art",
+      "genres",
+    ],
     requiredCredentials: [
       {
         key: "token",
@@ -252,6 +260,19 @@ export function createDiscogsProvider({ fetchFn }: { fetchFn?: FetchFn } = {}): 
             sources: [ref(kind, field(release, "id"))],
           };
         });
+    },
+
+    async getArtistBio(artist, ctx) {
+      const source = artist.sources.find(
+        (entry) =>
+          entry.providerId === DISCOGS_PROVIDER_ID && entry.externalId.startsWith("artist:"),
+      );
+      const id =
+        source?.externalId.slice("artist:".length) ??
+        textOf(field((await search(ctx, { type: "artist", q: artist.name }))[0], "id"));
+      if (!id) return null;
+      const data = await get(`/artists/${encodeURIComponent(id)}`, ctx);
+      return textOf(field(data, "profile"));
     },
 
     lookupAlbum,

@@ -8,6 +8,7 @@
 export type ProviderCapability =
   | "artistSearch"
   | "artistCatalog"
+  | "artistBio"
   | "albumLookup"
   | "trackLookup"
   | "fingerprint"
@@ -147,6 +148,8 @@ export type MetadataProvider = {
 
   searchArtists?(query: string, ctx: ProviderContext): Promise<ProviderArtist[]>;
   getArtistCatalog?(artist: ProviderArtist, ctx: ProviderContext): Promise<ProviderAlbum[]>;
+  /** Short biography text for the artist page's About section. */
+  getArtistBio?(artist: ProviderArtist, ctx: ProviderContext): Promise<string | null>;
   lookupAlbum?(
     artistName: string,
     albumTitle: string,
