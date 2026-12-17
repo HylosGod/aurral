@@ -18,7 +18,10 @@ export default new Hono<AppEnv>()
     validate("query", v.object({ artistName: queryText })),
     async (c) => {
       const mbid = c.req.param("mbid");
-      if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
+      // Shows are found by artist name; a provider-only artist has no MBID.
+      if (!UUID_REGEX.test(mbid) && !mbid.startsWith("fork-artist-")) {
+        return c.json(invalidMbid(mbid), 400);
+      }
       try {
         return c.json(
           { shows: await getArtistShows(c.var.user.id, c.req.valid("query").artistName) },
