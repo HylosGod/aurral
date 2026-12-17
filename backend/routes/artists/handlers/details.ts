@@ -345,7 +345,10 @@ export default new Hono<AppEnv>()
         // best-effort: upgrade missing/low-res covers from Deezer (fixes wrong Discogs thumbs)
         const releaseGroups = await Promise.all(albumRows.map(async (a: any) => {
           let cover = a.cover_url ? String(a.cover_url) : null;
-          const bad = !cover || cover.includes('discogs.com') || /\/(150|250|w:150|h:150)\//.test(cover);
+          if (cover && cover.includes('discogs.com')) {
+            cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
+          }
+          const bad = !cover || (cover.includes('discogs.com') && /\/h:(150|250)\/w:(150|250)\//.test(String(a.cover_url||'')));
           if (bad) {
             try {
               const refs = forkDb.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(String(a.fork_id)) as any[];

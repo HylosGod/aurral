@@ -169,7 +169,10 @@ export default new Hono<AppEnv>()
         const a = db.prepare(`SELECT a.*, ar.name as artist_name, ar.fork_id as artist_fork_id FROM fork_albums a JOIN fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(mbid) as any;
         if (!a) return c.json({ error: "Release not found" }, 404);
         let cover = a.cover_url ? String(a.cover_url) : null;
-        const bad = !cover || cover.includes('discogs.com') || /\/(150|250|w:150|h:150)\//.test(cover);
+        if (cover && cover.includes('discogs.com')) {
+          cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
+        }
+        const bad = !cover || (cover.includes('discogs.com') && /\/h:(150|250)\/w:(150|250)\//.test(String(a.cover_url||'')));
         if (bad) {
           try {
             const refs = db.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(mbid) as any[];
@@ -249,7 +252,8 @@ export default new Hono<AppEnv>()
       if (mbid.startsWith("fork-album-")) {
         const { getForkDb } = await import("../../../fork/db/forkDb.ts");
         const a = getForkDb().prepare("SELECT cover_url FROM fork_albums WHERE fork_id=?").get(mbid) as any;
-        const cover = a?.cover_url ? String(a.cover_url) : null;
+        let cover = a?.cover_url ? String(a.cover_url) : null;
+        if (cover && cover.includes('discogs.com')) cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
         return c.json({ images: cover ? [{ image: cover, front: true, types: ["Front"] }] : [], notFound: !cover, transientError: false }, 200);
       }
       if (!UUID_REGEX.test(mbid)) {
@@ -303,7 +307,8 @@ export default new Hono<AppEnv>()
       if (mbid.startsWith("fork-album-")) {
         const { getForkDb } = await import("../../../fork/db/forkDb.ts");
         const a = getForkDb().prepare("SELECT cover_url FROM fork_albums WHERE fork_id=?").get(mbid) as any;
-        const cover = a?.cover_url ? String(a.cover_url) : null;
+        let cover = a?.cover_url ? String(a.cover_url) : null;
+        if (cover && cover.includes('discogs.com')) cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
         if (!cover) return c.json({ error: "Cover not found" }, 404);
         c.header("Cache-Control", "private, max-age=86400");
         return c.redirect(cover, 302);
