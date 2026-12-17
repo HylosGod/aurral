@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { artistsClient } from "../../utils/api/clients/artists.ts";
 import { Info, Pause, Play, Shuffle, Sparkles } from "../../components/icons";
 import { useCollectionTint } from "../../hooks/useCollectionTint.ts";
@@ -287,8 +287,19 @@ export function LibraryArtistDetail({
   const detailTint = useCollectionTint(artist.coverUrl);
   const { data: plays } = useQuery({
     ...libraryArtistPlaysQueryOptions(String(artist.id)),
-    enabled: topTracks !== null,
+    enabled: topTracks !== null && !hasMbid(artist),
   });
+  // An artist with a MusicBrainz ID has the full artist page: go there
+  // directly instead of showing the small library-only page first.
+  if (hasMbid(artist)) {
+    return (
+      <Navigate
+        to={`/artist/${encodeURIComponent(artist.mbid)}`}
+        replace
+        state={actions.discoverArtistState(artist)}
+      />
+    );
+  }
   const name = artist.name || "Unknown Artist";
   const { owned, releases, sections } = buildArtistSections(
     artist,
