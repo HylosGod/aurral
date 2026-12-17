@@ -247,6 +247,29 @@ export function hasLibraryArtistByKey(identityKey: string | null) {
   return Boolean(key && selectArtistIdentityByKeyStmt.get(key));
 }
 
+const artistMbidByNameStmts = new Map<number, ReturnType<typeof db.prepare>>();
+
+/**
+ * MBIDs of library artists whose names exactly match (case-insensitive).
+ * Used to credit featured artists from a combined tag credit.
+ */
+export function libraryArtistMbidsByNames(names: readonly string[]): string[] {
+  const wanted = [...new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean))];
+  if (!wanted.length) return [];
+  let stmt = artistMbidByNameStmts.get(wanted.length);
+  if (!stmt) {
+    stmt = db.prepare(
+      `SELECT DISTINCT mbid FROM library_artists
+       WHERE lower(name) IN (${wanted.map(() => "?").join(",")}) AND mbid IS NOT NULL`,
+    );
+    artistMbidByNameStmts.set(wanted.length, stmt);
+  }
+  return stmt.all(...wanted).flatMap((row) => {
+    const mbid = row && typeof row === "object" ? Reflect.get(row, "mbid") : null;
+    return typeof mbid === "string" && mbid ? [mbid] : [];
+  });
+}
+
 function isLiveResolvedArtistForKey(row: LibraryArtistsRow, fallbackKey: string) {
   return Boolean(
     row.mbid &&

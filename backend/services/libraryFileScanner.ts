@@ -21,6 +21,7 @@ import {
   getLibraryMediaFileStates,
   getAvailableLibraryMediaPaths,
   hasLibraryArtistByKey,
+  libraryArtistMbidsByNames,
   linkLibraryAlbumTrack,
   libraryMediaFilesReadSince,
   markLibraryMediaFilesRead,
@@ -55,6 +56,7 @@ import {
   artistMbidsFromTag,
   artistNames,
   COMBINED_ARTIST_CREDIT_PATTERN,
+  leadArtistName,
   splitCreditNameForMbidCount,
   tagValues,
   trackArtistCreditFromTags,
@@ -315,20 +317,35 @@ function resolveRecordArtistInfo(
     usableTrackArtist || fallbackArtist,
     releaseYear,
   );
-  const artistMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist);
-  const artistMbid = artistMbids[0] ?? null;
+  const primaryMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist);
+  const artistMbid = primaryMbids[0] ?? null;
   const multiAlbumArtistNames = resolveMultiAlbumArtistNames(
     common,
     taggedAlbumArtist,
-    artistMbids.length,
+    primaryMbids.length,
   );
   const fallbackName = taggedAlbumArtist || usableTrackArtist || fallbackArtistName;
+  // One MBID means one artist: a combined credit ("Jack Harlow Feat. ...")
+  // names the featured artists too, but the row is the lead artist only.
+  const leadName = primaryMbids.length === 1 ? leadArtistName(fallbackName) : "";
   const artistName =
     artistMbid === VARIOUS_ARTISTS_MBID
       ? "Various Artists"
-      : multiAlbumArtistNames[0] || fallbackName;
-  const leadArtistNameResolved = artistMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
-  return { artistMbids, artistMbid, artistName, taggedAlbumArtist, leadArtistNameResolved };
+      : multiAlbumArtistNames[0] || leadName || fallbackName;
+  const leadArtistNameResolved = primaryMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
+  // Credit every named artist the library already knows, so "Appears on"
+  // finds features such as INDUSTRY BABY under Jack Harlow.
+  const creditedNames = [...artistNames(common.albumArtists), ...artistNames(common.artists)];
+  const featuredMbids = libraryArtistMbidsByNames(creditedNames).filter(
+    (mbid) => !primaryMbids.includes(mbid),
+  );
+  return {
+    artistMbids: [...primaryMbids, ...featuredMbids],
+    artistMbid,
+    artistName,
+    taggedAlbumArtist,
+    leadArtistNameResolved,
+  };
 }
 
 function buildRecordIdentityKeys(params: {

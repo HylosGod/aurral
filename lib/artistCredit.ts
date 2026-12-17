@@ -119,6 +119,18 @@ const protectKnownArtistNames = (value: string, knownNames: readonly string[]) =
   return { text: masked, restore };
 };
 
+/**
+ * First artist of a combined credit: "Jack Harlow Feat. DaBaby & Lil Wayne"
+ * is Jack Harlow's artist entry, the rest are featured credits. Only explicit
+ * joiners split, so "Earth, Wind & Fire" or "Simon & Garfunkel" stay whole.
+ */
+export function leadArtistName(credit: string | null | undefined) {
+  const value = text(credit);
+  if (!value) return "";
+  const [first] = value.split(EXPLICIT_CREDIT_JOINER).map(text).filter(Boolean);
+  return first || value;
+}
+
 export const splitCreditNameForMbidCount = (
   artistName: string | null | undefined,
   count: number,

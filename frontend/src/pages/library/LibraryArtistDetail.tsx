@@ -224,7 +224,10 @@ export function LibraryArtistDetail({
   const trackTotal = new Set(
     tracks.filter((track) => firstAvailableFile(track)).map((track) => String(track.id)),
   ).size;
-  const mostPlayed = (topTracks ?? tracks).slice(0, MOST_PLAYED);
+  // The artist's own songs only: a featured appearance belongs to "Appears on".
+  const ownTrackIds = new Set(tracks.map((track) => String(track.id)));
+  const playedOwn = (topTracks ?? []).filter((track) => ownTrackIds.has(String(track.id)));
+  const mostPlayed = (playedOwn.length > 0 ? playedOwn : tracks).slice(0, MOST_PLAYED);
   const isCurrent =
     actions.matchesSource(LIBRARY_SOURCE) &&
     tracks.some((track) => String(track.id) === String(actions.currentTrack?.id));
