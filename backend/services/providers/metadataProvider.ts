@@ -1140,10 +1140,101 @@ async function loadPrimaryOrFallbackAlbum(
   }
 }
 
+async function getForkAlbumById(albumForkId: string): Promise<NormalizedAlbum | null> {
+  try {
+    const { getForkDb } = await import("../../fork/db/forkDb.ts");
+    const { saveAlbumTracks } = await import("../../fork/metadata/fallbackCache.ts");
+    const db = getForkDb();
+    const a = db.prepare(`SELECT a.*, ar.name as artist_name, ar.fork_id as artist_fork_id, ar.mbid as artist_mbid
+      FROM fork_albums a JOIN fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(albumForkId) as any;
+    if (!a) return null;
+    let tracks = db.prepare(`SELECT * FROM fork_tracks WHERE album_fork_id=? ORDER BY track_number, title`).all(albumForkId) as any[];
+    if (tracks.length === 0) {
+      const ref = db.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(albumForkId) as any[];
+      const dz = ref.find((r:any)=>r.provider_id==='deezer');
+      if (dz?.external_id) {
+        try {
+          const { deezerSend } = await import("../apiClients/deezer.ts");
+          const data:any = await deezerSend(`/album/${encodeURIComponent(String(dz.external_id))}`, { timeoutMs: 8000, query: {} });
+          const items = Array.isArray(data?.tracks?.data) ? data.tracks.data : [];
+          if (items.length > 0) {
+            const mapped = items.map((it:any, idx:number) => ({
+              title: String(it?.title ?? "Unknown Track"),
+              artistName: String(it?.artist?.name ?? ""),
+              albumTitle: String(data?.title ?? ""),
+              trackNumber: typeof it?.track_position === 'number' ? it.track_position : (idx+1),
+              durationMs: typeof it?.duration === 'number' ? it.duration * 1000 : null,
+              isrc: it?.isrc ? String(it.isrc) : null,
+              explicit: it?.explicit_lyrics === true ? true : (it?.explicit_content_lyrics === 0 ? false : (it?.explicit_content_lyrics === 1 ? true : null)),
+              sources: [{ providerId: 'deezer', externalId: String(it?.id ?? ''), url: it?.id ? `https://www.deezer.com/track/${it.id}` : null }],
+            }));
+            saveAlbumTracks(db, albumForkId, mapped);
+            tracks = db.prepare(`SELECT * FROM fork_tracks WHERE album_fork_id=? ORDER BY track_number, title`).all(albumForkId) as any[];
+          }
+        } catch {}
+      }
+    }
+    const artistName = String(a.artist_name || "Unknown Artist");
+    const artistId = a.artist_mbid ? String(a.artist_mbid) : String(a.artist_fork_id);
+    const cover = a.cover_url ? String(a.cover_url) : null;
+    const mappedTracks = tracks.map((t:any, i:number) => ({
+      id: String(t.fork_id || `${albumForkId}-${i+1}`),
+      recordingId: String(t.fork_id || `${albumForkId}-${i+1}`),
+      oldRecordingIds: [] as string[],
+      title: String(t.title || "Unknown Track"),
+      trackNumber: t.track_number ?? (i+1),
+      trackPosition: t.track_number ?? (i+1),
+      mediumNumber: 1,
+      durationMs: typeof t.duration_ms === 'number' ? t.duration_ms : null,
+      artistId,
+    }));
+    const release = {
+      id: String(albumForkId),
+      title: String(a.title || "Untitled Release"),
+      status: "Official" as const,
+      country: [] as string[],
+      label: [] as string[],
+      labels: [] as { id: string; name: string; catalogNumber: string | null }[],
+      media: [{ format: "", name: "", position: 1 }],
+      trackCount: mappedTracks.length || (typeof a.track_count === 'number' ? a.track_count : null),
+      tracks: mappedTracks,
+      releaseDate: a.release_date ? String(a.release_date) : null,
+      disambiguation: "",
+    };
+    return {
+      id: String(albumForkId),
+      title: String(a.title || "Untitled Release"),
+      artistId,
+      artists: [{ id: artistId, name: artistName, sortName: artistName, type: null, status: null, disambiguation: null, overview: null, genres: [], aliases: [], images: [], links: [], rating: null, listeners: 0 }],
+      type: String(a.primary_type || "Album"),
+      secondaryTypes: [],
+      releaseDate: a.release_date ? String(a.release_date) : null,
+      disambiguation: "",
+      genres: [],
+      aliases: [],
+      overview: "",
+      images: cover ? [{ kind: "Cover", url: cover }] : [],
+      cover,
+      links: [],
+      labels: [],
+      releases: [release],
+      rating: null,
+      listeners: 0,
+    } as unknown as NormalizedAlbum;
+  } catch {
+    return null;
+  }
+}
+
 export async function getAlbumByMbid(
   albumMbid: string,
   { signal, forceRefresh = false, withFallbackReleases = false }: MetadataRequestOptions = {},
 ) {
+  if (String(albumMbid || "").startsWith("fork-album-")) {
+    const fork = await getForkAlbumById(String(albumMbid));
+    if (fork) return fork;
+    throw createMetadataNotFoundError();
+  }
   const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
   const album = await loadPrimaryOrFallbackAlbum(albumMbid, cacheKey, { signal, forceRefresh });
   if (!withFallbackReleases || album.releases.length > 0 || !UUID_REGEX.test(albumMbid)) {

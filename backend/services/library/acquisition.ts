@@ -899,7 +899,7 @@ function validateAlbumMetadata(
   requestedReleaseMbid: string | null | undefined,
 ): ValidatedAlbumPayload | LibraryFailure {
   const artistMbid = normId(artist.mbid);
-  const identityError = verifyAlbumIdentity(metadata, normalizedAlbumMbid, artistMbid);
+  const identityError = normalizedAlbumMbid.startsWith("fork-album-") ? null : verifyAlbumIdentity(metadata, normalizedAlbumMbid, artistMbid);
   if (identityError) return identityError;
 
   const selected = selectReleaseAndTracks(metadata, edition, existingAlbum, requestedReleaseMbid);
