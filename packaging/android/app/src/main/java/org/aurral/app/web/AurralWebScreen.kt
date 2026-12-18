@@ -98,10 +98,16 @@ fun AurralWebScreen(
     onDisconnect: () -> Unit,
     onChangeServer: () -> Unit,
     openPath: String? = null,
+    /** Token from a biometric unlock, put into the page storage once. */
+    injectToken: String? = null,
+    onInjected: () -> Unit = {},
+    /** Reports the signed-in token so the shell can save it for biometric unlock. */
+    onTokenSeen: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var injected by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     val failures = remember { mutableListOf<Long>() }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
@@ -180,12 +186,27 @@ fun AurralWebScreen(
     LaunchedEffect(webView) {
         val view = webView ?: return@LaunchedEffect
         PlaybackController.attach(view)
+        var lastToken = ""
         try {
             while (true) {
                 val raw = suspendCancellableCoroutine<String?> { continuation ->
                     view.evaluateJavascript(
                         "window.__aurralNativePlayer ? window.__aurralNativePlayer.getState() : null",
                     ) { value -> continuation.resume(value) }
+                }
+                // Keep the signed-in token so a fingerprint can restore it later.
+                val tokenRaw = suspendCancellableCoroutine<String?> { continuation ->
+                    view.evaluateJavascript(
+                        "localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || ''",
+                    ) { value -> continuation.resume(value) }
+                }
+                val token = tokenRaw
+                    ?.takeIf { it.startsWith("\"") }
+                    ?.let { runCatching { JSONObject("{\"t\":$it}").optString("t") }.getOrNull() }
+                    .orEmpty()
+                if (token.isNotBlank() && token != lastToken) {
+                    lastToken = token
+                    onTokenSeen(token)
                 }
                 if (raw != null && raw != "null") {
                     runCatching {
@@ -298,6 +319,19 @@ fun AurralWebScreen(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             loading = false
                             view?.evaluateJavascript(PIN_VIEWPORT_HEIGHT_SCRIPT, null)
+                            // A biometric unlock hands its token over exactly once.
+                            val token = injectToken
+                            if (view != null && token != null && !injected) {
+                                injected = true
+                                val quoted = JSONObject.quote(token)
+                                view.evaluateJavascript(
+                                    "localStorage.setItem('auth_token', $quoted);" +
+                                        "sessionStorage.setItem('auth_token', $quoted);" +
+                                        "location.reload();",
+                                    null,
+                                )
+                                onInjected()
+                            }
                         }
 
                         override fun onReceivedError(

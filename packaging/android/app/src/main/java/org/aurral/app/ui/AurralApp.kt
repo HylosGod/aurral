@@ -5,13 +5,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,10 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import org.aurral.app.connect.ConnectScreen
 import org.aurral.app.notify.ApprovalNotifier
+import org.aurral.app.security.SecureStore
 import org.aurral.app.settings.ServerSettings
 import org.aurral.app.tailnet.TsnetTailnetConnector
 import org.aurral.app.web.AurralWebScreen
@@ -49,19 +57,65 @@ fun AurralTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun UnlockScreen(
+    serverUrl: String,
+    error: String?,
+    biometricsAvailable: Boolean,
+    onUnlock: () -> Unit,
+    onUsePassword: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Aurral", style = MaterialTheme.typography.displaySmall)
+        Text(
+            "Unlock ${serverUrl.removePrefix("http://").removePrefix("https://")}",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        if (error != null) {
+            Text(
+                error,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+        Button(
+            onClick = onUnlock,
+            enabled = biometricsAvailable,
+            modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+        ) { Text(if (biometricsAvailable) "Unlock with fingerprint" else "No fingerprint set up") }
+        TextButton(onClick = onUsePassword) { Text("Use a password instead") }
+    }
+}
+
+@Composable
 fun AurralApp(requestedPath: String? = null) {
     val context = LocalContext.current
     val settings = remember { ServerSettings(context) }
+    val secureStore = remember { SecureStore(context) }
+    val savedSessions = remember { secureStore.list() }
+    val biometricsAvailable = remember {
+        BiometricManager.from(context)
+            .canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+    }
     var serverUrl by remember { mutableStateOf(settings.serverUrl) }
     var tailnetKey by remember { mutableStateOf(settings.tailnetAuthKey) }
-    // What the WebView loads: the loopback proxy when the tailnet is embedded,
-    // otherwise the server address itself.
     var effectiveUrl by remember { mutableStateOf<String?>(null) }
     var joiningTailnet by remember { mutableStateOf(false) }
     var tailnetFailed by remember { mutableStateOf(false) }
-    // From the native error screen: go back to the address form without
-    // forgetting what was saved.
     var editingServer by remember { mutableStateOf(false) }
+    // Saved sign-ins: a biometric check hands the token to the WebView.
+    var locked by remember { mutableStateOf(savedSessions.isNotEmpty()) }
+    var unlockError by remember { mutableStateOf<String?>(null) }
+    var injectToken by remember { mutableStateOf<String?>(null) }
     val connector = remember(serverUrl, tailnetKey) {
         val target = serverUrl
         val key = tailnetKey
@@ -100,6 +154,47 @@ fun AurralApp(requestedPath: String? = null) {
         onDispose { connector?.stop() }
     }
 
+    /** Fingerprint check before a saved session is used. */
+    fun promptUnlock() {
+        val activity = context as? FragmentActivity ?: return
+        if (!biometricsAvailable) return
+        val prompt = BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(context),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: BiometricPrompt.AuthenticationResult,
+                ) {
+                    val session = savedSessions.firstOrNull() ?: return
+                    settings.serverUrl = session.serverUrl
+                    serverUrl = session.serverUrl
+                    injectToken = session.token
+                    unlockError = null
+                    locked = false
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    unlockError = errString.toString()
+                }
+            },
+        )
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock Aurral")
+                .setSubtitle(savedSessions.firstOrNull()?.serverUrl.orEmpty())
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK,
+                )
+                .setNegativeButtonText("Use password")
+                .build(),
+        )
+    }
+
+    LaunchedEffect(locked) {
+        if (locked) promptUnlock()
+    }
+
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -125,9 +220,17 @@ fun AurralApp(requestedPath: String? = null) {
     AurralTheme {
         val current = effectiveUrl
         when {
-            serverUrl == null || editingServer -> ConnectScreen(
-                initial = serverUrl,
-            ) { url, key ->
+            locked -> UnlockScreen(
+                serverUrl = savedSessions.firstOrNull()?.serverUrl.orEmpty(),
+                error = unlockError,
+                biometricsAvailable = biometricsAvailable,
+                onUnlock = { promptUnlock() },
+                onUsePassword = {
+                    locked = false
+                    editingServer = true
+                },
+            )
+            serverUrl == null || editingServer -> ConnectScreen(initial = serverUrl) { url, key ->
                 settings.serverUrl = url
                 settings.tailnetAuthKey = key
                 serverUrl = url
@@ -148,6 +251,9 @@ fun AurralApp(requestedPath: String? = null) {
             else -> AurralWebScreen(
                 serverUrl = current,
                 openPath = requestedPath,
+                injectToken = injectToken,
+                onInjected = { injectToken = null },
+                onTokenSeen = { token -> secureStore.remember(current, token) },
                 onChangeServer = { editingServer = true },
                 onDisconnect = {
                     connector?.stop()
@@ -156,6 +262,7 @@ fun AurralApp(requestedPath: String? = null) {
                     serverUrl = null
                     tailnetKey = null
                     effectiveUrl = null
+                    editingServer = false
                 },
             )
         }
