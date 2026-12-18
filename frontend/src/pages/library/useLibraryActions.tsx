@@ -304,6 +304,12 @@ function formatTrackDownloadMessage(
   return `Added ${trackName} to your library`;
 }
 
+type OfflineBridge = { save(url: string): void; saved?(url: string): boolean };
+
+/** The native shell exposes this; a normal browser has no offline store. */
+const offlineBridge = (): OfflineBridge | null =>
+  (globalThis as { AurralOffline?: OfflineBridge }).AurralOffline ?? null;
+
 function resolveLibraryStreamUrl(
   file: ReturnType<typeof firstAvailableFile>,
   album: LibraryAlbum | null | undefined,
@@ -1596,6 +1602,21 @@ export function useLibraryActions({
             onSelect: () => openLibraryRemoval({ kind: "album", entity: album }),
           }
         : null;
+    // Only in the native shell, which keeps saved audio on the phone.
+    const offline = offlineBridge();
+    const offlineItem: LibraryMenuItem | null = offline
+      ? {
+          id: "save-offline",
+          label: "Save album offline",
+          icon: Download,
+          onSelect: () => {
+            for (const track of getAlbumTracks(album)) {
+              const url = resolveLibraryStreamUrl(firstAvailableFile(track), album, track.id);
+              if (url) offline.save(url);
+            }
+          },
+        }
+      : null;
     return groupMenuItems(
       queueItems,
       [
@@ -1608,6 +1629,7 @@ export function useLibraryActions({
           icon: Info,
           onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
         },
+        offlineItem,
         ...extra,
       ],
       [

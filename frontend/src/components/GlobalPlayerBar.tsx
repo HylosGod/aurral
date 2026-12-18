@@ -1554,6 +1554,7 @@ function buildPlayerMenuItems({
   onAddToLibrary,
   onCleanReplace,
   onViewInfo,
+  onSaveOffline,
   loungeActive,
   onLoungeAction,
 }: {
@@ -1569,6 +1570,7 @@ function buildPlayerMenuItems({
   onAddToLibrary: () => void;
   onCleanReplace: () => void;
   onViewInfo: () => void;
+  onSaveOffline: (() => void) | null;
   loungeActive: boolean;
   onLoungeAction: () => void;
 }): LibraryMenuItem[] {
@@ -1647,6 +1649,10 @@ function buildPlayerMenuItems({
         icon: SlidersHorizontal,
         submenuContent: ({ closeMenu }) => <StreamQualityPicker onClose={closeMenu} />,
       },
+      // Only in the native shell, which keeps saved audio on the phone.
+      onSaveOffline
+        ? { id: "save-offline", label: "Save offline", icon: Download, onSelect: onSaveOffline }
+        : null,
     ],
   );
 }
@@ -1855,6 +1861,12 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     onAddToLibrary: () => addTrackToLibrary(meta.savePayload, meta.savePayload.id),
     onCleanReplace: handleCleanReplace,
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
+    onSaveOffline: (() => {
+      const offline = (globalThis as { AurralOffline?: { save(url: string): void } })
+        .AurralOffline;
+      const source = String(currentTrack?.src ?? "");
+      return offline && source ? () => offline.save(source) : null;
+    })(),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
   });
