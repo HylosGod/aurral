@@ -467,3 +467,52 @@ endpoints (`/api/fork/...`) are missing, so:
 
 The fork is what adds the automated key minting, the per-address entry
 toggles and the admin panel.
+
+### Walkthrough: setting up tailnet access end to end
+
+Every address, ID and key below is a placeholder - use your own.
+
+**1. Tailscale (admin console, once)**
+
+- Install Tailscale on the server host and note its address:
+  `tailscale ip -4` -> e.g. `100.64.0.10`.
+- Access Controls (JSON editor): define the client tag and scope it:
+  ```jsonc
+  "tagOwners": { "tag:aurral-client": ["autogroup:admin"] },
+  "grants": [
+    { "src": ["tag:aurral-client"], "dst": ["100.64.0.10"], "ip": ["tcp:3001"] }
+  ]
+  ```
+- Settings > OAuth clients: create one (description `aurral-app`) with
+  **Devices > Core > Write** and **Keys > Auth Keys > Write**, tag
+  `tag:aurral-client`. Copy the client ID (`k...`) and secret
+  (`tskey-client-...`, shown once).
+
+**2. Aurral server (Settings > Users > Tailnet access)**
+
+| Field | Example | From |
+|---|---|---|
+| Tailnet name | `example.com` or `-` | Your tailnet; `-` = the credential's own |
+| Address handed to the app | `http://100.64.0.10:3001` | `tailscale ip -4` + port |
+| OAuth client ID / secret | `k...` / `tskey-client-...` | Step 1 |
+| Client tag | `tag:aurral-client` | Step 1 |
+| Auto-approve accounts from the tailnet | optional | Skips the second approval for tailnet devices |
+
+**3. Approve**
+
+- The phone requests access (connect screen > Request tailnet access).
+- Settings > Users > Tailnet access lists it: **Approve** mints the key
+  (single-use, tagged, one hour); **Deny** closes it.
+- The app claims the key once, joins, deletes it, and opens the server.
+- Then the person requests an account on the sign-in page (approved by an
+  admin, or automatically with auto-approve).
+
+**4. If the server is stock (no fork endpoints)**
+
+There is no request endpoint, so the multi-step way is: create an auth key
+in the console (Settings > Keys), share it, the person pastes it into the app
+once - or use a domain address, or the system Tailscale app. Account creation
+is admin-only on stock.
+
+The app repo's `TAILNET.md` (github.com/HylosGod/aurral-android) has the
+matching app-side walkthrough, sanitized template code and troubleshooting.

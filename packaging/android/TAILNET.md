@@ -9,6 +9,35 @@ Replace them with your own.
 
 ---
 
+## 0. What to replace, and where to find the real value
+
+Every placeholder in this document, with the command or page that yields the
+real value:
+
+| Placeholder | Replace with | Where to find it |
+|---|---|---|
+| `100.64.0.10` | Your server's tailnet IPv4 | On the server host: `tailscale ip -4` (or the admin console > Machines) |
+| `aurral-server` | The machine name you want | Admin console > Machines > rename, or `tailscale up --hostname=...` |
+| `example.ts.net` / `aurral-server.example.ts.net` | Your MagicDNS name | Admin console > DNS page, or `tailscale status --json` (`DNSName`) |
+| `music.example.com` | Your own domain (only if you use a reverse proxy) | Your domain registrar / reverse proxy config |
+| `kXXXXXXXXXXXXXXX` | OAuth client ID | Admin console > Settings > OAuth clients, after creating one |
+| `tskey-client-XXXXXXXX` | OAuth client secret | Shown once when the OAuth client is created (copy it then) |
+| `tag:aurral-client` | The tag you defined | Admin console > Access Controls, your `tagOwners` |
+| Tailnet name field | `-` is enough | `-` means "the OAuth client's own tailnet" |
+| `http://100.64.0.10:3001` | Server URL handed to the app | `http://` + `tailscale ip -4` + your Aurral port (`AURRAL_PORT`, default 3001) |
+| `tskey-auth-XXXXXXXX` | Auth key | Admin console > Settings > Keys (stock) or minted automatically (fork) |
+| `192.168.1.50/24` | Your LAN address | `ip -4 addr` on the phone/computer - example only |
+
+Where these live in the code:
+
+- App address + auth key: the connect screen (`ConnectScreen.kt`), stored by
+  `ServerSettings.kt`.
+- OAuth client, tailnet name, app address, tag, auto-approve: Settings >
+  Users > Tailnet access (server: `backend/fork/tailnet/accessRequests.ts`).
+- Tag and grants: the ACL JSON editor in the admin console.
+
+---
+
 ## 1. What talks to what
 
 ```
