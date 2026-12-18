@@ -3,8 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Declared only when the ShazamKit identify feature is enabled:
-    <uses-permission android:name="android.permission.RECORD_AUDIO" /> -->
+    <!-- The server UI's "Identify music" feature records from the microphone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:label="@string/app_name"

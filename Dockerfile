@@ -72,6 +72,8 @@ FROM node-base AS runtime
 
 WORKDIR /app
 
+# libchromaprint-tools ships fpcalc, the audio fingerprint tool behind
+# listen-and-identify.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     fontconfig \
     fonts-dejavu-core \
@@ -79,6 +81,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     python3 \
     ca-certificates \
     libjemalloc2 \
+    libchromaprint-tools \
     tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1001 nodejs \

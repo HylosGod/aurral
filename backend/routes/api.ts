@@ -12,6 +12,7 @@ import deezer from "./deezer.ts";
 import discovery from "./discovery/index.ts";
 import filesystem from "./filesystem.ts";
 import health from "./health.ts";
+import identify from "./identify.ts";
 import imageProxy from "./imageProxy.ts";
 import inbox from "./inbox.ts";
 import labels from "./labels.ts";
@@ -76,6 +77,7 @@ export const api = new Hono<AppEnv>()
   .route("/", playlistJobs)
   .route("/", playlistWorker)
   .route("/", artists)
+  .route("/", identify)
   .route("/", labels)
   .route("/", search)
   .route("/", imageProxy)

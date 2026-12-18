@@ -1,13 +1,19 @@
 package org.aurral.app.web
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +43,11 @@ fun AurralWebScreen(serverUrl: String, onDisconnect: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
+    val microphonePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) webView?.reload()
+    }
 
     BackHandler(enabled = webView?.canGoBack() == true) {
         webView?.goBack()
@@ -57,7 +68,31 @@ fun AurralWebScreen(serverUrl: String, onDisconnect: () -> Unit) {
                         userAgentString = "$userAgentString AurralAndroid/0.1"
                     }
                     setBackgroundColor(android.graphics.Color.BLACK)
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        // Only the connected server may use the microphone (the
+                        // "Identify music" feature); everything else is denied.
+                        override fun onPermissionRequest(request: PermissionRequest) {
+                            val fromServer =
+                                request.origin.toString().trimEnd('/') ==
+                                    serverOrigin.toString().trimEnd('/')
+                            val wantsAudio =
+                                request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                            if (!fromServer || !wantsAudio) {
+                                request.deny()
+                                return
+                            }
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                            } else {
+                                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                request.deny()
+                            }
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             loading = false

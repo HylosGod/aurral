@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 import RouteLink from "./RouteLink";
+import { IdentifyButton } from "./IdentifyButton";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { useEdgeSwipeBack } from "../hooks/useEdgeSwipeBack.ts";
 import {
@@ -201,6 +202,7 @@ function LayoutTopbar({
       )}
 
       <div className="app-header-actions">
+        <IdentifyButton />
         <LayoutInboxControl afterPaint={afterPaint} showInboxPlaceholder={showInboxPlaceholder} />
         <UserProfileMenu />
         {headerActions}

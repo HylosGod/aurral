@@ -82,8 +82,13 @@ export function createAcoustidProvider({
         body,
         signal: ctx.signal,
         cacheKey: null,
+        // Read the API's own error text instead of a bare HTTP status.
+        okStatus: (status) => status === 200 || status === 400,
       });
-      if (textOf(field(data, "status")) !== "ok") throw new Error("AcoustID lookup failed.");
+      if (textOf(field(data, "status")) !== "ok") {
+        const reason = textOf(field(field(data, "error"), "message")) ?? "lookup failed";
+        throw new Error(`AcoustID: ${reason}`);
+      }
       return listOf(field(data, "results")).flatMap((result): FingerprintMatch[] => {
         const score = numberOf(field(result, "score")) ?? 0;
         if (score < minScore) return [];

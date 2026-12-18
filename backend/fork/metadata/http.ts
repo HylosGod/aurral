@@ -53,6 +53,8 @@ export type RequestOptions = {
   cacheKey?: string | null;
   /** Statuses that return null instead of throwing (e.g. 404). */
   emptyOn?: number[];
+  /** Extra statuses whose body is still wanted (e.g. an API error payload). */
+  okStatus?: (status: number) => boolean;
 };
 
 const RETRY_STATUSES = new Set([429, 503]);
@@ -102,7 +104,9 @@ export function createPacedClient(options: PacedClientOptions) {
       return send(url, request, 1);
     }
     if (request.emptyOn?.includes(response.status)) return null;
-    if (!response.ok) throw new ProviderHttpError(options.name, response.status, url);
+    if (!response.ok && !request.okStatus?.(response.status)) {
+      throw new ProviderHttpError(options.name, response.status, url);
+    }
     return response.json();
   }
 
