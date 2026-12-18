@@ -1,5 +1,43 @@
 # HylosGod/aurral fork
 
+## What this is (and is not)
+
+"The fork" in this repository means the **server build** of Aurral maintained
+here. The **Android app** (`packaging/android/`) is a separate, unofficial
+client artifact that points back at this repository - it is not the official
+Aurral app.
+
+This is an **unofficial** build, not affiliated with the upstream Aurral
+project. It is also not a different product: same UI, same data model, same
+API. The fork adds features and gives the server more control; it adds no
+telemetry, no analytics, no ads and no phone-home of its own. Everything
+shipped here is in this public repository - the whole codebase - so anyone can
+read what runs before they run it. That applies to the server and to the APK.
+
+## What the fork adds over the standard server
+
+- **Metadata providers beyond MusicBrainz**: Deezer, Discogs, Spotify,
+  Last.fm, AcoustID, Cover Art Archive, LRCLIB lyrics and every plugin your
+  own Beets loads - each one a selectable setting with enable/disable,
+  priority and its own credentials. Album details, tracklists, editions,
+  covers and previews are merged from every enabled provider (a failing one
+  can't blank or hang the page), with the deluxe/expanded edition as the
+  default and per-album edition pinning.
+- **Remote account approval**: people can request an account from the app or
+  sign-in page; admins approve or deny from anywhere (Settings > Users, with
+  an inbox notification and an Android notification), and never handle the
+  password (it is hashed on arrival).
+- **Listen and identify**: a short clip from the microphone is fingerprinted
+  (AcoustID) and matched against your library.
+- **Bring-your-own Beets**: live Beets worker, outside index, ID correction,
+  path fix, Beets job previews/approval/revert.
+- **Clean-version handling**: flagged clean/censored copies are replaced in the
+  background, never silently deleted.
+- **Library polish**: duplicate artist/album cleanup, refresh-metadata
+  actions, contained singles hidden from lists, soundtracks stay albums (no
+  auto playlists), provider-only artists get the full artist page.
+- **Native Android client** in `packaging/android/`.
+
 ## Design goal
 
 **Full Beets parity: "if Beets can do it, Aurral can do it."**

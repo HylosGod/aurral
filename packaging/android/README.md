@@ -1,5 +1,12 @@
 # Aurral for Android
 
+> **Unofficial client.** This is not the official Aurral app and is not
+> affiliated with or endorsed by the upstream Aurral project. It is published
+> with its full source so anyone can read what it does before installing it.
+> "The fork" in this code means the server build at
+> **https://github.com/HylosGod/aurral** - the APK points back there, and the
+> server source is public in the same place.
+
 A native Android shell for your Aurral server. It renders the server's own UI
 with no browser chrome, so every feature the server has appears here
 automatically - both the stock and the forked server.
