@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -87,13 +88,23 @@ private const val PIN_VIEWPORT_HEIGHT_SCRIPT = """
 fun AurralWebScreen(
     serverUrl: String,
     onDisconnect: () -> Unit,
+    onChangeServer: () -> Unit,
     openPath: String? = null,
 ) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    val failures = remember { mutableListOf<Long>() }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
+    // Repeated network failures (the server is gone) end the retry loop with
+    // a native screen instead of an endless spinner.
+    fun noteFailure(message: String) {
+        val now = System.currentTimeMillis()
+        failures.add(now)
+        failures.removeAll { now - it > 30_000 }
+        if (failures.size >= 8) loadError = message
+    }
     // A tapped notification opens the page it points at (e.g. approvals).
     LaunchedEffect(openPath, webView) {
         if (!openPath.isNullOrBlank() && webView != null) {
@@ -225,11 +236,12 @@ fun AurralWebScreen(
                             request: WebResourceRequest?,
                             error: WebResourceError?,
                         ) {
-                            if (request?.isForMainFrame != true) return
-                            loading = false
-                            loadError =
+                            val message =
                                 error?.description?.toString()?.takeIf { it.isNotBlank() }
                                     ?: "The server could not be reached"
+                            noteFailure(message)
+                            if (request?.isForMainFrame != true) return
+                            loading = false
                         }
 
                         override fun shouldOverrideUrlLoading(
@@ -277,11 +289,15 @@ fun AurralWebScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
                 )
-                Button(onClick = {
-                    loadError = null
-                    loading = true
-                    webView?.reload()
-                }) { Text("Retry") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        failures.clear()
+                        loadError = null
+                        loading = true
+                        webView?.reload()
+                    }) { Text("Retry") }
+                    Button(onClick = onChangeServer) { Text("Change server") }
+                }
             }
         }
     }

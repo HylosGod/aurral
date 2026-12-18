@@ -59,6 +59,9 @@ fun AurralApp(requestedPath: String? = null) {
     var effectiveUrl by remember { mutableStateOf<String?>(null) }
     var joiningTailnet by remember { mutableStateOf(false) }
     var tailnetFailed by remember { mutableStateOf(false) }
+    // From the native error screen: go back to the address form without
+    // forgetting what was saved.
+    var editingServer by remember { mutableStateOf(false) }
     val connector = remember(serverUrl, tailnetKey) {
         val target = serverUrl
         val key = tailnetKey
@@ -113,11 +116,14 @@ fun AurralApp(requestedPath: String? = null) {
     AurralTheme {
         val current = effectiveUrl
         when {
-            serverUrl == null -> ConnectScreen(initial = null) { url, key ->
+            serverUrl == null || editingServer -> ConnectScreen(
+                initial = serverUrl,
+            ) { url, key ->
                 settings.serverUrl = url
                 settings.tailnetAuthKey = key
                 serverUrl = url
                 tailnetKey = key
+                editingServer = false
             }
             current == null -> Column(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -133,6 +139,7 @@ fun AurralApp(requestedPath: String? = null) {
             else -> AurralWebScreen(
                 serverUrl = current,
                 openPath = requestedPath,
+                onChangeServer = { editingServer = true },
                 onDisconnect = {
                     connector?.stop()
                     settings.serverUrl = null
