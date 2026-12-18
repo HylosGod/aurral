@@ -37,6 +37,12 @@ web product.
   background check asks the server for pending account requests and posts a
   real Android notification ("User approval: <name>"). Tapping it opens the
   app directly on the approval page (Settings > Users).
+- **Background playback with media controls**: a media foreground service
+  (mediaPlayback type, wake lock) keeps the WebView playing with the app in
+  the background or the screen off. The media session mirrors the web player
+  (title/artist/album/position) into the notification shade and the lock
+  screen, and play/pause/next/previous there drive the web player through the
+  `window.__aurralNativePlayer` bridge.
 - **ShazamKit hook (disabled)**: the integration point exists but is off
   until an Apple developer token is available.
 - **Embedded tailnet hook**: the connector interface is ready for Tailscale's

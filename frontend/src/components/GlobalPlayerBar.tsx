@@ -60,6 +60,7 @@ import PlayerDevicesButton from "./PlayerDevicesButton";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcuts.ts";
+import { useNativePlayerBridge } from "../hooks/useNativePlayerBridge.ts";
 import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
@@ -1707,6 +1708,8 @@ function canAddTrackToLibrary(meta: ReturnType<typeof buildTrackMeta>, hasAddPer
 function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBarProps) {
   const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
   const audio = useAudioQueue();
+  // Lets the native shell drive the player and mirror it in the media controls.
+  useNativePlayerBridge();
   const { currentTrack, playbackError, isActive, isPlaying, isLoading, isStarting, duration } =
     audio;
   const sharePlain = useShareAction();

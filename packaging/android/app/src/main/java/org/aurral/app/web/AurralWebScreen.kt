@@ -42,6 +42,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.aurral.app.playback.PlaybackController
+import org.aurral.app.playback.PlaybackService
+import org.json.JSONObject
+import kotlin.coroutines.resume
 
 /**
  * This WebView reports the right window size but can keep a 0-height layout
@@ -97,6 +103,41 @@ fun AurralWebScreen(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) webView?.reload()
+    }
+
+    // Mirror the web player into the media notification / lock screen and keep
+    // the process alive while audio plays in the background.
+    LaunchedEffect(webView) {
+        val view = webView ?: return@LaunchedEffect
+        PlaybackController.attach(view)
+        try {
+            while (true) {
+                val raw = suspendCancellableCoroutine<String?> { continuation ->
+                    view.evaluateJavascript(
+                        "window.__aurralNativePlayer ? window.__aurralNativePlayer.getState() : null",
+                    ) { value -> continuation.resume(value) }
+                }
+                if (raw != null && raw != "null") {
+                    runCatching {
+                        val state = JSONObject(raw)
+                        PlaybackService.update(
+                            context,
+                            PlaybackService.State(
+                                title = state.optString("title"),
+                                artist = state.optString("artist"),
+                                album = state.optString("album"),
+                                playing = state.optBoolean("playing"),
+                                positionMs = state.optLong("positionMs"),
+                                durationMs = state.optLong("durationMs"),
+                            ),
+                        )
+                    }
+                }
+                delay(2000)
+            }
+        } finally {
+            PlaybackController.detach(view)
+        }
     }
 
     BackHandler(enabled = webView?.canGoBack() == true) {
