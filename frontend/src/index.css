@@ -15884,3 +15884,15 @@ button.section-show-all {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Playback quality picker (player menu) */
+.player-quality { display: grid; gap: 0.75rem; min-width: 16rem; padding: 0.25rem 0; }
+.player-quality__now { margin: 0; font-size: 0.85rem; opacity: 0.8; }
+.player-quality__group { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.player-quality__group legend {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em;
+  opacity: 0.65; padding: 0 0 0.25rem;
+}
+.player-quality__option { display: flex; gap: 0.5rem; align-items: flex-start; cursor: pointer; }
+.player-quality__option span { display: grid; }
+.player-quality__option small { opacity: 0.7; }

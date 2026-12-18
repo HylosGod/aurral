@@ -38,6 +38,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Stop,
   Volume2,
   VolumeX,
@@ -61,6 +62,7 @@ import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcuts.ts";
 import { useNativePlayerBridge } from "../hooks/useNativePlayerBridge.ts";
+import { StreamQualityPicker } from "./StreamQualityPicker.tsx";
 import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
@@ -1639,6 +1641,12 @@ function buildPlayerMenuItems({
             onSelect: onViewInfo,
           }
         : null,
+      {
+        id: "stream-quality",
+        label: "Playback quality",
+        icon: SlidersHorizontal,
+        submenuContent: ({ closeMenu }) => <StreamQualityPicker onClose={closeMenu} />,
+      },
     ],
   );
 }

@@ -71,6 +71,7 @@ import {
   type CustomArtworkResult,
 } from "../../utils/api/endpoints/library.ts";
 import { buildAuthenticatedApiUrl } from "../../utils/api/core.ts";
+import { streamQualityParams } from "../../utils/streamQuality.ts";
 import {
   type LibraryAlbum,
   type LibraryArtist,
@@ -310,8 +311,10 @@ function resolveLibraryStreamUrl(
 ) {
   if (file?.previewUrl) return file.previewUrl;
   if (!file || !album) return "";
+  // Wi-Fi/cellular quality choice (Lossless sends no transcoding params).
   return buildAuthenticatedApiUrl(
     `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(trackId)}`,
+    streamQualityParams(),
   );
 }
 
