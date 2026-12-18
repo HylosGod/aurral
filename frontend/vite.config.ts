@@ -141,26 +141,21 @@ export default defineConfig(({ mode }) => {
               options: {
                 cacheName: "aurral-data",
                 networkTimeoutSeconds: 4,
-                expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 7 },
+                expiration: {
+                  maxEntries: 400,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                  // Library pages are megabytes each; keep the mirror bounded.
+                  maxSizeBytes: 300 * 1024 * 1024,
+                },
                 cacheableResponse: { statuses: [200] },
                 plugins: [
                   {
-                    // The same data is requested with different paging and
-                    // auth params; key the mirror by what actually identifies
-                    // it so an offline reload still finds it.
+                    // Only the session token varies between requests for the
+                    // same data; paging parameters identify different pages
+                    // and must stay in the key.
                     cacheKeyWillBeUsed: async ({ request }: { request: Request }) => {
                       const url = new URL(request.url);
-                      for (const key of [
-                        "token",
-                        "api_key",
-                        "limit",
-                        "offset",
-                        "page",
-                        "pageSize",
-                        "compact",
-                      ]) {
-                        url.searchParams.delete(key);
-                      }
+                      for (const key of ["token", "api_key"]) url.searchParams.delete(key);
                       url.searchParams.sort();
                       return url.toString();
                     },
