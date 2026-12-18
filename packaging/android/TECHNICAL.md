@@ -206,14 +206,11 @@ signing key (store it outside the repo).
 
 ## Known issues
 
-- **MAJOR - rotating the screen signs the session out.** After signing in to
-  the server, a rotation recreates the activity (that is what fixed the stale
-  WebView viewport) and the new WebView comes up signed out. Needs
-  reproduction on a device, then a fix: keep the WebView session (cookie and
-  local storage) across recreation, or keep the activity alive and resize the
-  WebView instead. Reported Dec 18, 2026; not yet fixed.
-- Rotation also restarts playback for the same reason (the WebView is
-  recreated).
+- None open. Rotation used to sign the session out and restart playback
+  because the activity was recreated; it is now kept alive
+  (`configChanges` orientation/screenSize) with the JS viewport pinning
+  handling the size change, and cookies are flushed before any WebView is
+  destroyed. Verified on device Dec 18, 2026.
 
 ## Limitations
 
