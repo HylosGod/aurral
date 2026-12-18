@@ -30,6 +30,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,6 +145,20 @@ fun AurralWebScreen(
 
     BackHandler(enabled = webView?.canGoBack() == true) {
         webView?.goBack()
+    }
+
+    // Every rotation recreates the activity: release this WebView explicitly
+    // or its native side lingers until a GC, growing memory with each cycle.
+    DisposableEffect(Unit) {
+        onDispose {
+            val view = webView ?: return@onDispose
+            PlaybackController.detach(view)
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            view.removeAllViews()
+            view.destroy()
+            webView = null
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0A))) {
