@@ -9,12 +9,15 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.aurral.app.cache.MediaCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -100,6 +103,8 @@ fun AurralWebScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     val failures = remember { mutableListOf<Long>() }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
+    // Played audio is kept on disk and served locally afterwards.
+    val mediaCache = remember(context) { MediaCache(context) }
     // Repeated network failures (the server is gone) end the retry loop with
     // a native screen instead of an endless spinner.
     fun noteFailure(message: String) {
@@ -269,6 +274,20 @@ fun AurralWebScreen(
                             noteFailure(message)
                             if (request?.isForMainFrame != true) return
                             loading = false
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val target = request ?: return null
+                            mediaCache.intercept(target)?.let { return it }
+                            // First play: stream normally and keep a copy for next time.
+                            mediaCache.prefetch(
+                                target.url.toString(),
+                                CookieManager.getInstance().getCookie(serverUrl),
+                            )
+                            return null
                         }
 
                         override fun shouldOverrideUrlLoading(
