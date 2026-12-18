@@ -97,5 +97,10 @@ fun ConnectScreen(initial: String?, onConnected: (String) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 24.dp),
         )
+        Text(
+            "Unofficial Aurral client · github.com/HylosGod/aurral",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }

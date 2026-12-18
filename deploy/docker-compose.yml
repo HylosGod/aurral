@@ -1,0 +1,131 @@
+# Aurral fork - one bundled stack.
+#
+# Core: the Aurral server (built from this repository) plus Beets.
+# Optional download clients and indexers sit behind profiles - start only the
+# ones you have accounts for:
+#
+#   docker compose up -d                          # Aurral + Beets
+#   docker compose --profile deemix up -d          # + Deezer downloader
+#   docker compose --profile tidal up -d           # + Tidarr
+#   docker compose --profile usenet up -d          # + NZBGet / SABnzbd
+#
+# slskd (Soulseek) is supervised by Aurral itself in this image
+# (AURRAL_DESKTOP=1) - no separate container. qBittorrent stays external: point
+# Aurral's download settings at its Web UI.
+#
+# Copy .env.example to .env and adjust the paths first.
+
+name: aurral-stack
+
+x-common-env: &common-env
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-Etc/UTC}
+
+services:
+  aurral:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ${AURRAL_IMAGE:-localhost/aurral-fork:latest}
+    pull_policy: never
+    container_name: aurral
+    restart: unless-stopped
+    # Host networking keeps qBittorrent, Plex and other local services on
+    # 127.0.0.1 reachable. On a purely remote setup you can switch to
+    # ports: ["${AURRAL_PORT:-3001}:3001"] instead.
+    network_mode: host
+    environment:
+      <<: *common-env
+      # Rootless podman maps container root to the invoking host user.
+      - PUID=${PUID:-0}
+      - PGID=${PGID:-0}
+      # Lets the fork supervise slskd inside this container.
+      - AURRAL_DESKTOP=1
+      - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+      - DOTNET_BUNDLE_EXTRACT_BASE_DIR=/config/slskd/dotnet-bundle
+    volumes:
+      - ${CONFIG_DIR:-./config}:/config
+      - ${DATA_DIR:-./data}:/data
+      - ${MUSIC_DIR:-/mnt/music}:/mnt/music
+      - ${BEETS_CONFIG_DIR:-./beets-config}:/beets/config
+    security_opt:
+      - label=disable
+
+  # Live Beets worker: imports new music, re-reads tags, gap-fills metadata.
+  beets:
+    image: ${AURRAL_IMAGE:-localhost/aurral-fork:latest}
+    pull_policy: never
+    container_name: beets
+    restart: unless-stopped
+    network_mode: pasta
+    entrypoint: ["/bin/bash", "/beetsd/beetsd.sh"]
+    environment:
+      <<: *common-env
+    volumes:
+      - ${BEETSD_DIR:-./beetsd}:/beetsd
+      - ${MUSIC_DIR:-/mnt/music}:/mnt/music
+      - ${BEETS_CONFIG_DIR:-./beets-config}:/beets/config
+    security_opt:
+      - label=disable
+
+  # Deezer downloader (needs a Deezer ARL login in its web UI, port 6595).
+  deemix:
+    image: docker.io/dim145/deemix-server:2025-03-26
+    container_name: deemix
+    restart: unless-stopped
+    profiles: ["deemix"]
+    network_mode: pasta
+    environment:
+      - DEEMIX_SINGLE_USER=true
+      - TZ=${TZ:-Etc/UTC}
+    ports:
+      - "127.0.0.1:${DEEMIX_PORT:-6595}:6595"
+    volumes:
+      - ${DEEMIX_CONFIG_DIR:-./deemix-config}:/deemix/config
+      - ${DOWNLOADS_DIR:-./downloads}/deemix:/deemix/music
+
+  # Tidal downloader (needs a Tidal token in its web UI, port 8484).
+  tidarr:
+    image: docker.io/cstaelen/tidarr:1.2.10
+    container_name: tidarr
+    restart: unless-stopped
+    profiles: ["tidal"]
+    environment:
+      - TZ=${TZ:-Etc/UTC}
+    ports:
+      - "127.0.0.1:${TIDARR_PORT:-8484}:8484"
+    volumes:
+      - ${TIDARR_CONFIG_DIR:-./tidarr-config}:/app/data
+      - ${DOWNLOADS_DIR:-./downloads}:/app/downloads
+
+  # Usenet downloader (optional; set the same download path in Aurral).
+  nzbget:
+    image: lscr.io/linuxserver/nzbget:latest
+    container_name: nzbget
+    restart: unless-stopped
+    profiles: ["usenet"]
+    environment:
+      <<: *common-env
+    ports:
+      - "127.0.0.1:${NZBGET_PORT:-6789}:6789"
+    volumes:
+      - ${NZBGET_CONFIG_DIR:-./nzbget-config}:/config
+      - ${DOWNLOADS_DIR:-./downloads}:/downloads
+    security_opt:
+      - label=disable
+
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: sabnzbd
+    restart: "no"
+    profiles: ["usenet"]
+    environment:
+      <<: *common-env
+    ports:
+      - "127.0.0.1:${SABNZBD_PORT:-18080}:8080"
+    volumes:
+      - ${SABNZBD_CONFIG_DIR:-./sabnzbd-config}:/config
+      - ${DOWNLOADS_DIR:-./downloads}:/downloads
+    security_opt:
+      - label=disable
