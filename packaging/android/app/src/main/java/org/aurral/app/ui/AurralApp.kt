@@ -65,8 +65,12 @@ fun AurralApp(requestedPath: String? = null) {
     val connector = remember(serverUrl, tailnetKey) {
         val target = serverUrl
         val key = tailnetKey
-        if (target != null && !key.isNullOrBlank()) TsnetTailnetConnector(context, key, target)
-        else null
+        // A saved node identity is enough after the first join.
+        if (target != null && (!key.isNullOrBlank() || settings.tailnetEnabled)) {
+            TsnetTailnetConnector(context, key.orEmpty(), target)
+        } else {
+            null
+        }
     }
 
     LaunchedEffect(serverUrl, tailnetKey, connector) {
@@ -86,6 +90,11 @@ fun AurralApp(requestedPath: String? = null) {
         joiningTailnet = false
         tailnetFailed = !started
         effectiveUrl = active.localProxyBaseUrl() ?: target
+        if (started && !tailnetKey.isNullOrBlank()) {
+            // The node identity is saved now: drop the key, it is not needed again.
+            settings.tailnetAuthKey = null
+            settings.tailnetEnabled = true
+        }
     }
     DisposableEffect(connector) {
         onDispose { connector?.stop() }

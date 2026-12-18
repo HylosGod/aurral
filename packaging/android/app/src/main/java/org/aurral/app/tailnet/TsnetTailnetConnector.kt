@@ -1,6 +1,8 @@
 package org.aurral.app.tailnet
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.util.Log
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,11 +26,27 @@ class TsnetTailnetConnector(
         if (proxy != null) return@withContext true
         proxy = try {
             val stateDir = File(context.filesDir, "tsnet").apply { mkdirs() }.absolutePath
+            // Android denies netlink; hand tsnet the real local addresses.
+            Tailnet.setLocalAddresses(localAddresses())
+            // An empty key reuses the identity saved by the first join.
             Tailnet.start("aurral-android", authKey, target, stateDir)
         } catch (error: Exception) {
+            Log.w("AurralTailnet", "join failed: ${error.message}\n${Tailnet.logs()}")
             null
         }
         proxy != null
+    }
+
+    /** "ip/prefix,..." for the active network, from ConnectivityManager. */
+    private fun localAddresses(): String {
+        val manager =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return ""
+        val active = manager.activeNetwork ?: return ""
+        val properties = manager.getLinkProperties(active) ?: return ""
+        return properties.linkAddresses.joinToString(",") { link ->
+            "${link.address.hostAddress?.substringBefore('%')}/${link.prefixLength}"
+        }
     }
 
     override fun stop() {

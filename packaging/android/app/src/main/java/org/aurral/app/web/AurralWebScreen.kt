@@ -2,6 +2,7 @@ package org.aurral.app.web
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -26,10 +27,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +119,27 @@ fun AurralWebScreen(
     ) { granted ->
         if (granted) webView?.reload()
     }
+    // Back at the app's root: offer server settings instead of just leaving.
+    var showRootMenu by remember { mutableStateOf(false) }
+    if (showRootMenu) {
+        AlertDialog(
+            onDismissRequest = { showRootMenu = false },
+            title = { Text("Aurral") },
+            text = { Text("Change the server address or the tailnet key, or leave the app.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRootMenu = false
+                    onChangeServer()
+                }) { Text("Server settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showRootMenu = false
+                    (context as? Activity)?.finish()
+                }) { Text("Exit") }
+            },
+        )
+    }
 
     // Mirror the web player into the media notification / lock screen and keep
     // the process alive while audio plays in the background.
@@ -154,8 +178,9 @@ fun AurralWebScreen(
         }
     }
 
-    BackHandler(enabled = webView?.canGoBack() == true) {
-        webView?.goBack()
+    BackHandler {
+        val view = webView
+        if (view?.canGoBack() == true) view.goBack() else showRootMenu = true
     }
 
     // Every rotation recreates the activity: release this WebView explicitly

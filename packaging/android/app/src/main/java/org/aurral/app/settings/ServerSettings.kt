@@ -24,8 +24,19 @@ class ServerSettings(context: Context) {
             }.apply()
         }
 
+    /**
+     * True once the embedded tailnet has joined at least once. The node
+     * identity lives in the app's files, so no auth key is needed afterwards.
+     */
+    var tailnetEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TAILNET_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_TAILNET_ENABLED, value).apply()
+        }
+
     private companion object {
         const val KEY_SERVER_URL = "server_url"
         const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
+        const val KEY_TAILNET_ENABLED = "tailnet_enabled"
     }
 }
