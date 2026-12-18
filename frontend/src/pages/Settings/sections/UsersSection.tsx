@@ -16,6 +16,7 @@ import {
 import { useMutation } from "@tanstack/react-query";
 import { useToast } from "../../../contexts/ToastContext";
 import { getApiErrorMessage } from "../../../utils/api/errors.ts";
+import { forkClient } from "../../../fork/metadataProvidersClient.ts";
 import { useServerSettings } from "../SettingsProviders";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import type { SettingsState } from "../utils";
@@ -185,6 +186,142 @@ function DefaultPermissionsPage() {
         onChange={(defaultPermissions) => void saveSecurity({ defaultPermissions })}
       />
     </SettingsPage>
+  );
+}
+
+// Tailnet access for the Android app: the OAuth client used to mint client
+// keys, the address handed to the app, and the pending access requests.
+function TailnetAccessGroup() {
+  const queryClient = useQueryClient();
+  const { showError, showSuccess } = useToast();
+  const config = useQuery({
+    queryKey: ["fork", "tailnet-access"],
+    queryFn: ({ signal }) =>
+      parseResponse(forkClient["tailnet-access"].$get({}, { init: { signal } })),
+    staleTime: 60_000,
+  });
+  const requests = useQuery({
+    queryKey: ["fork", "access-requests"],
+    queryFn: ({ signal }) =>
+      parseResponse(forkClient["access-requests"].$get({}, { init: { signal } })),
+    staleTime: 15_000,
+  });
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [autoApprove, setAutoApprove] = useState<boolean | null>(null);
+  const saved = config.data?.config;
+  const value = (key: string) => draft[key] ?? String(saved?.[key as keyof typeof saved] ?? "");
+  const autoApproveValue = autoApprove ?? Boolean(saved?.autoApproveAccounts);
+
+  const save = useMutation({
+    mutationFn: () =>
+      parseResponse(
+        forkClient["tailnet-access"].$put({
+          json: {
+            oauthClientId: value("oauthClientId"),
+            ...(value("oauthClientSecret") && value("oauthClientSecret") !== "set"
+              ? { oauthClientSecret: value("oauthClientSecret") }
+              : {}),
+            tailnet: value("tailnet"),
+            serverAddress: value("serverAddress"),
+            tag: value("tag"),
+            autoApproveAccounts: autoApproveValue,
+          },
+        }),
+      ),
+    onSuccess: () => {
+      setDraft({});
+      setAutoApprove(null);
+      void queryClient.invalidateQueries({ queryKey: ["fork", "tailnet-access"] });
+      showSuccess("Tailnet access saved");
+    },
+    onError: (error) => showError(getApiErrorMessage(error, "Couldn't save tailnet access")),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, approve }: { id: number; approve: boolean }) =>
+      approve
+        ? parseResponse(forkClient["access-requests"][":id"].approve.$post({ param: { id: String(id) } }))
+        : parseResponse(forkClient["access-requests"][":id"].deny.$post({ param: { id: String(id) } })),
+    onSuccess: (_result, variables) => {
+      showSuccess(variables.approve ? "Approved - the key was minted" : "Request denied");
+      void queryClient.invalidateQueries({ queryKey: ["fork", "access-requests"] });
+    },
+    onError: (error) => showError(getApiErrorMessage(error, "Couldn't decide the request")),
+  });
+
+  const field = (key: string, label: string, help: string, secret = false) => (
+    <SettingsRow key={key} label={label} htmlFor={`tailnet-${key}`} help={help}>
+      <SettingsInput
+        id={`tailnet-${key}`}
+        type={secret ? "password" : "text"}
+        autoComplete="off"
+        placeholder={secret && saved?.oauthClientSecret === "set" ? "Saved" : ""}
+        value={value(key)}
+        onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+      />
+    </SettingsRow>
+  );
+
+  return (
+    <SettingsGroup
+      title="Tailnet access (Android app)"
+      note="Lets the app join your tailnet without a hand-made key: an admin approves the request and this server mints a short-lived tagged key with your Tailscale OAuth client."
+    >
+      {field("tailnet", "Tailnet name", "For the Tailscale API, e.g. example.com or tailXXXX.ts.net")}
+      {field("serverAddress", "Address handed to the app", "What the app opens after joining, e.g. http://100.x.y.z:3001")}
+      {field("oauthClientId", "OAuth client ID", "Tailscale admin console > Settings > OAuth clients (devices:core write)")}
+      {field("oauthClientSecret", "OAuth client secret", "Stored encrypted; shown only as Saved", true)}
+      {field("tag", "Client tag", "Keys get this tag; the ACL should grant it only your server port")}
+      <SettingsRow
+        label="Auto-approve accounts from the tailnet"
+        htmlFor="tailnet-auto-approve"
+        help="A device already approved onto the tailnet skips the second approval. Requests from LAN or public addresses still wait for you."
+      >
+        <PillToggle
+          id="tailnet-auto-approve"
+          aria-label="Auto-approve accounts from the tailnet"
+          checked={autoApproveValue}
+          onChange={(event) => setAutoApprove(event.target.checked)}
+        />
+      </SettingsRow>
+      <div className="settings-inline-actions">
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? "Saving…" : "Save tailnet access"}
+        </button>
+      </div>
+      {(requests.data?.requests ?? []).map((request) => (
+        <SettingsRow
+          key={request.id}
+          label={`${request.deviceName || "Device"} wants tailnet access`}
+          help={[request.note, request.email, new Date(request.createdAt).toLocaleString()]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <div className="settings-inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: request.id, approve: true })}
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: request.id, approve: false })}
+            >
+              Deny
+            </button>
+          </div>
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
   );
 }
 
@@ -474,6 +611,7 @@ export function UsersSection() {
   return (
     <SettingsPage title="Users">
       <AccountRequestsGroup />
+      <TailnetAccessGroup />
       <UsersGroup users={users} />
       <SignInAndAccessGroup users={users} />
     </SettingsPage>

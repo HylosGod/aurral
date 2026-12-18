@@ -22,6 +22,11 @@ export type TailnetConfig = {
   serverAddress: string;
   /** Tag for minted keys; the ACL should grant it only the server port. */
   tag: string;
+  /**
+   * Account requests from a tailnet address are created immediately: the
+   * device was already approved to join, so a second approval is redundant.
+   */
+  autoApproveAccounts: boolean;
 };
 
 const CONFIG_KEY = "tailnetAccess";
@@ -35,7 +40,22 @@ export const DEFAULT_TAILNET_CONFIG: TailnetConfig = {
   tailnet: "",
   serverAddress: "",
   tag: DEFAULT_TAG,
+  autoApproveAccounts: false,
 };
+
+/** True for Tailscale addresses (IPv4 100.64.0.0/10, IPv6 fd7a:115c:a1e0::/48). */
+export function isTailnetAddress(value: unknown): boolean {
+  const address = String(value ?? "")
+    .trim()
+    .replace(/^::ffff:/i, "");
+  if (!address) return false;
+  if (address.toLowerCase().startsWith("fd7a:115c:a1e0:")) return true;
+  const match = /^(\d{1,3})\.(\d{1,3})\./.exec(address);
+  if (!match) return false;
+  const first = Number(match[1]);
+  const second = Number(match[2]);
+  return first === 100 && second >= 64 && second <= 127;
+}
 
 export class AccessRequestError extends Error {
   readonly status: number;
@@ -65,6 +85,7 @@ export function readTailnetConfig(db: Database.Database = getForkDb()): TailnetC
     tailnet: text(raw.tailnet),
     serverAddress: text(raw.serverAddress),
     tag: text(raw.tag) || DEFAULT_TAG,
+    autoApproveAccounts: raw.autoApproveAccounts === true,
   };
 }
 
@@ -87,6 +108,7 @@ export function writeTailnetConfig(
     tailnet: next.tailnet,
     serverAddress: next.serverAddress,
     tag: next.tag || DEFAULT_TAG,
+    autoApproveAccounts: next.autoApproveAccounts === true,
   };
   db.prepare(
     `INSERT INTO fork_settings (key, value_json, updated_at) VALUES (?, ?, unixepoch())

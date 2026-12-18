@@ -189,7 +189,7 @@ export default new Hono<AppEnv>()
   })
   // A visitor asks for an account; an admin approves or denies it later.
   // The password is hashed right away - the admin never handles it.
-  .post("/register-request", validate("json", registerRequestBody), (c) => {
+  .post("/register-request", validate("json", registerRequestBody), async (c) => {
     try {
       if (isOidcOnly()) {
         return c.json(
@@ -208,6 +208,22 @@ export default new Hono<AppEnv>()
       const strength = requirePasswordStrength(body.password);
       if (!strength.valid) {
         return c.json({ error: strength.error || "Password is too weak" }, 400);
+      }
+      // A device already approved onto the tailnet does not need a second
+      // approval for its account (server setting, off by default).
+      const { isTailnetAddress, readTailnetConfig } = await import(
+        "../fork/tailnet/accessRequests.ts"
+      );
+      if (readTailnetConfig().autoApproveAccounts && isTailnetAddress(c.var.clientIp)) {
+        const created = userOps.createUser(username, hashPassword(body.password), "user");
+        if (!created) return c.json({ error: "Failed to create user" }, 500);
+        return c.json(
+          {
+            created: true,
+            message: "Account created - sign in with your username and password.",
+          },
+          201,
+        );
       }
       const pending = db
         .prepare<[], { n: number }>(

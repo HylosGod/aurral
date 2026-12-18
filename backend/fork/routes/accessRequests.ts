@@ -32,6 +32,7 @@ const tailnetPatch = v.object({
   tailnet: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(200))),
   serverAddress: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(500))),
   tag: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(100))),
+  autoApproveAccounts: v.optional(v.boolean()),
 });
 
 const tokenParam = v.object({ token: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)) });
