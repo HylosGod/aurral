@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -64,6 +65,7 @@ private fun UnlockScreen(
     onUnlock: () -> Unit,
     onUsePassword: () -> Unit,
 ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -91,6 +93,7 @@ private fun UnlockScreen(
         ) { Text(if (biometricsAvailable) "Unlock with fingerprint" else "No fingerprint set up") }
         TextButton(onClick = onUsePassword) { Text("Use a password instead") }
     }
+    }
 }
 
 @Composable
@@ -106,15 +109,19 @@ fun AurralApp(requestedPath: String? = null) {
                     BiometricManager.Authenticators.BIOMETRIC_WEAK,
             ) == BiometricManager.BIOMETRIC_SUCCESS
     }
-    var serverUrl by remember { mutableStateOf(settings.serverUrl) }
+    val firstSaved = savedSessions.firstOrNull()
+    var serverUrl by remember { mutableStateOf(settings.serverUrl ?: firstSaved?.serverUrl) }
     var tailnetKey by remember { mutableStateOf(settings.tailnetAuthKey) }
     var effectiveUrl by remember { mutableStateOf<String?>(null) }
     var joiningTailnet by remember { mutableStateOf(false) }
     var tailnetFailed by remember { mutableStateOf(false) }
     var editingServer by remember { mutableStateOf(false) }
-    // Saved sign-ins: a biometric check hands the token to the WebView.
-    var locked by remember { mutableStateOf(savedSessions.isNotEmpty()) }
+    // Normal use just goes in with the saved session. The fingerprint screen
+    // only appears when that session has to be re-established.
+    var locked by remember { mutableStateOf(false) }
     var unlockError by remember { mutableStateOf<String?>(null) }
+    // Only set after a biometric unlock: normal launches use the WebView's
+    // own session, which survives restarts.
     var injectToken by remember { mutableStateOf<String?>(null) }
     val connector = remember(serverUrl, tailnetKey) {
         val target = serverUrl
@@ -253,7 +260,15 @@ fun AurralApp(requestedPath: String? = null) {
                 openPath = requestedPath,
                 injectToken = injectToken,
                 onInjected = { injectToken = null },
-                onTokenSeen = { token -> secureStore.remember(current, token) },
+                // Save under the real server address, never the loopback proxy.
+                onTokenSeen = { token ->
+                    secureStore.remember(settings.serverUrl ?: current, token)
+                },
+                onTokenLost = {
+                    // A hard re-login is needed: the fingerprint can stand in
+                    // for the password, with the saved session.
+                    if (savedSessions.isNotEmpty()) locked = true
+                },
                 onChangeServer = { editingServer = true },
                 onDisconnect = {
                     connector?.stop()

@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -103,12 +104,15 @@ fun AurralWebScreen(
     onInjected: () -> Unit = {},
     /** Reports the signed-in token so the shell can save it for biometric unlock. */
     onTokenSeen: (String) -> Unit = {},
+    /** The page lost its session (server said it is invalid). */
+    onTokenLost: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var injected by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var retries by remember { mutableIntStateOf(0) }
     val failures = remember { mutableListOf<Long>() }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
     // Played audio is kept on disk and served locally afterwards.
@@ -132,6 +136,22 @@ fun AurralWebScreen(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) webView?.reload()
+    }
+    // A biometric unlock hands its token over exactly once - on the next page
+    // load or immediately when the page is already showing the sign-in form.
+    LaunchedEffect(injectToken, webView) {
+        val view = webView ?: return@LaunchedEffect
+        val token = injectToken ?: return@LaunchedEffect
+        if (injected) return@LaunchedEffect
+        injected = true
+        val quoted = JSONObject.quote(token)
+        view.evaluateJavascript(
+            "localStorage.setItem('auth_token', $quoted);" +
+                "sessionStorage.setItem('auth_token', $quoted);" +
+                "location.reload();",
+            null,
+        )
+        onInjected()
     }
     // Back at the app's root: offer settings instead of just leaving.
     var showRootMenu by remember { mutableStateOf(false) }
@@ -207,6 +227,11 @@ fun AurralWebScreen(
                 if (token.isNotBlank() && token != lastToken) {
                     lastToken = token
                     onTokenSeen(token)
+                } else if (token.isBlank() && lastToken.isNotBlank()) {
+                    // Signed out by the server: the shell offers the
+                    // fingerprint (or password) to get back in.
+                    lastToken = ""
+                    onTokenLost()
                 }
                 if (raw != null && raw != "null") {
                     runCatching {
@@ -318,20 +343,9 @@ fun AurralWebScreen(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             loading = false
+                            if (url?.startsWith(serverUrl) == true) retries = 0
                             view?.evaluateJavascript(PIN_VIEWPORT_HEIGHT_SCRIPT, null)
-                            // A biometric unlock hands its token over exactly once.
-                            val token = injectToken
-                            if (view != null && token != null && !injected) {
-                                injected = true
-                                val quoted = JSONObject.quote(token)
-                                view.evaluateJavascript(
-                                    "localStorage.setItem('auth_token', $quoted);" +
-                                        "sessionStorage.setItem('auth_token', $quoted);" +
-                                        "location.reload();",
-                                    null,
-                                )
-                                onInjected()
-                            }
+
                         }
 
                         override fun onReceivedError(
@@ -345,6 +359,12 @@ fun AurralWebScreen(
                             noteFailure(message)
                             if (request?.isForMainFrame != true) return
                             loading = false
+                            // The tailnet proxy can refuse the very first dial
+                            // while the tunnel settles: retry before giving up.
+                            retries += 1
+                            if (retries <= 5 && failures.size < 8) {
+                                view?.postDelayed({ view.reload() }, 3000)
+                            }
                         }
 
                         override fun shouldInterceptRequest(
@@ -399,11 +419,16 @@ fun AurralWebScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Couldn't open your server", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Couldn't open your server",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
                 Text(
                     errorText,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

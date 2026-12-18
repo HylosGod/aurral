@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -157,6 +158,7 @@ fun ConnectScreen(initial: String?, onConnected: (String, String?) -> Unit) {
         proceed(normalized, key)
     }
 
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -295,4 +297,5 @@ fun ConnectScreen(initial: String?, onConnected: (String, String?) -> Unit) {
             modifier = Modifier.padding(top = 8.dp),
         )
     }
+}
 }

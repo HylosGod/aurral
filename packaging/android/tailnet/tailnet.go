@@ -79,10 +79,13 @@ var (
 func record(format string, args ...any) {
 	logMu.Lock()
 	defer logMu.Unlock()
-	logLines = append(logLines, fmt.Sprintf(format, args...))
+	line := fmt.Sprintf(format, args...)
+	logLines = append(logLines, line)
 	if len(logLines) > maxLogLines {
 		logLines = logLines[len(logLines)-maxLogLines:]
 	}
+	// Also to stderr, which Android shows as GoLog in logcat.
+	fmt.Fprintln(os.Stderr, "tailnet: "+line)
 }
 
 // Logs is the tail of tsnet's own log, for the app to show when a join fails.
