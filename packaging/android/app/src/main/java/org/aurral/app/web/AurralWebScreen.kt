@@ -183,12 +183,14 @@ fun AurralWebScreen(
         if (view?.canGoBack() == true) view.goBack() else showRootMenu = true
     }
 
-    // Every rotation recreates the activity: release this WebView explicitly
-    // or its native side lingers until a GC, growing memory with each cycle.
+    // When the screen really goes away, release the WebView explicitly (it
+    // holds native memory until a GC) - and flush cookies first, or the
+    // server session is lost with it.
     DisposableEffect(Unit) {
         onDispose {
             val view = webView ?: return@onDispose
             PlaybackController.detach(view)
+            android.webkit.CookieManager.getInstance().flush()
             view.stopLoading()
             view.loadUrl("about:blank")
             view.removeAllViews()
