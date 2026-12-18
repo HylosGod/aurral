@@ -34,9 +34,18 @@ class ServerSettings(context: Context) {
             prefs.edit().putBoolean(KEY_TAILNET_ENABLED, value).apply()
         }
 
+    /**
+     * Loopback proxy port. It is the WebView origin, so it must stay the same
+     * between launches - stored after the first successful start.
+     */
+    var proxyPort: Int
+        get() = prefs.getInt(KEY_PROXY_PORT, 47823)
+        set(value) = prefs.edit().putInt(KEY_PROXY_PORT, value).apply()
+
     private companion object {
         const val KEY_SERVER_URL = "server_url"
         const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
         const val KEY_TAILNET_ENABLED = "tailnet_enabled"
+        const val KEY_PROXY_PORT = "proxy_port"
     }
 }

@@ -128,7 +128,7 @@ fun AurralApp(requestedPath: String? = null) {
         val key = tailnetKey
         // A saved node identity is enough after the first join.
         if (target != null && (!key.isNullOrBlank() || settings.tailnetEnabled)) {
-            TsnetTailnetConnector(context, key.orEmpty(), target)
+            TsnetTailnetConnector(context, key.orEmpty(), target, settings.proxyPort)
         } else {
             null
         }
@@ -150,7 +150,16 @@ fun AurralApp(requestedPath: String? = null) {
         val started = active.start()
         joiningTailnet = false
         tailnetFailed = !started
-        effectiveUrl = active.localProxyBaseUrl() ?: target
+        val localUrl = active.localProxyBaseUrl()
+        // Remember the port actually in use: it is the WebView origin, and the
+        // session must be found there next launch even after a fallback.
+        if (started && localUrl != null) {
+            runCatching { java.net.URI(localUrl).port }
+                .getOrNull()
+                ?.takeIf { it > 0 }
+                ?.let { settings.proxyPort = it }
+        }
+        effectiveUrl = localUrl ?: target
         if (started && !tailnetKey.isNullOrBlank()) {
             // The node identity is saved now: drop the key, it is not needed again.
             settings.tailnetAuthKey = null
