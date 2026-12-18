@@ -19,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.aurral.app.cache.MediaCache
 import org.aurral.app.cache.OfflineBridge
+import org.aurral.app.cache.OfflineSettings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,6 +107,7 @@ fun AurralWebScreen(
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
     // Played audio is kept on disk and served locally afterwards.
     val mediaCache = remember(context) { MediaCache(context) }
+    val offlineSettings = remember(context) { OfflineSettings(context) }
     // Repeated network failures (the server is gone) end the retry loop with
     // a native screen instead of an endless spinner.
     fun noteFailure(message: String) {
@@ -125,13 +127,24 @@ fun AurralWebScreen(
     ) { granted ->
         if (granted) webView?.reload()
     }
-    // Back at the app's root: offer server settings instead of just leaving.
+    // Back at the app's root: offer settings instead of just leaving.
     var showRootMenu by remember { mutableStateOf(false) }
+    var showOfflineSettings by remember { mutableStateOf(false) }
+    var savedMusicBytes by remember { mutableStateOf(mediaCache.cachedBytes()) }
+    // Removing the offline copy means unregistering the service worker and
+    // dropping its caches from the page's own storage.
+    val dropUiCache = {
+        webView?.evaluateJavascript(
+            "navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister()));" +
+                "caches.keys().then(ks => ks.forEach(k => caches.delete(k)));",
+            null,
+        )
+    }
     if (showRootMenu) {
         AlertDialog(
             onDismissRequest = { showRootMenu = false },
             title = { Text("Aurral") },
-            text = { Text("Change the server address or the tailnet key, or leave the app.") },
+            text = { Text("Change the server address, what is kept offline, or leave the app.") },
             confirmButton = {
                 TextButton(onClick = {
                     showRootMenu = false
@@ -141,8 +154,23 @@ fun AurralWebScreen(
             dismissButton = {
                 TextButton(onClick = {
                     showRootMenu = false
-                    (context as? Activity)?.finish()
-                }) { Text("Exit") }
+                    showOfflineSettings = true
+                }) { Text("Offline use") }
+            },
+        )
+    }
+    if (showOfflineSettings) {
+        OfflineSettingsDialog(
+            settings = offlineSettings,
+            savedMusicBytes = savedMusicBytes,
+            onDismiss = { showOfflineSettings = false },
+            onModeChanged = { mode ->
+                if (mode == org.aurral.app.cache.OfflineMode.SERVER_ONLY) dropUiCache()
+            },
+            onClearUiCache = { dropUiCache() },
+            onClearMediaCache = {
+                mediaCache.clear()
+                savedMusicBytes = 0
             },
         )
     }
@@ -220,10 +248,10 @@ fun AurralWebScreen(
                         userAgentString = "$userAgentString AurralAndroid/0.1"
                     }
                     setBackgroundColor(android.graphics.Color.BLACK)
-                    // The server UI can save audio for offline replay as
-                    // window.AurralOffline (primitives only).
+                    // The server UI reads the offline mode and can save audio
+                    // for offline replay as window.AurralOffline.
                     addJavascriptInterface(
-                        OfflineBridge(mediaCache) {
+                        OfflineBridge(mediaCache, offlineSettings) {
                             CookieManager.getInstance().getCookie(serverUrl)
                         },
                         "AurralOffline",

@@ -24,12 +24,13 @@ import org.json.JSONObject
  * range support so seeking still works).
  */
 class MediaCache(context: Context) {
+    private val appContext = context.applicationContext
+    private val settings = OfflineSettings(context)
     private val dir = File(context.filesDir, "media-cache").apply { mkdirs() }
     private val indexFile = File(context.filesDir, "media-cache-index.json")
     private val entries = ConcurrentHashMap<String, Entry>()
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val workers = Executors.newFixedThreadPool(2)
-    private val maxBytes = 2L * 1024 * 1024 * 1024
 
     data class Entry(
         val key: String,
@@ -117,6 +118,7 @@ class MediaCache(context: Context) {
 
     /** Serve a cached audio file (ranges included), or null to load normally. */
     fun intercept(request: WebResourceRequest): WebResourceResponse? {
+        if (settings.mode == OfflineMode.SERVER_ONLY) return null
         if (request.method != "GET") return null
         val url = request.url.toString()
         if (!isAudioRequest(url)) return null
@@ -150,6 +152,7 @@ class MediaCache(context: Context) {
 
     /** Copy a streamed track into the cache in the background (once per URL). */
     fun prefetch(url: String, cookie: String?) {
+        if (settings.mode == OfflineMode.SERVER_ONLY) return
         if (!isAudioRequest(url)) return
         val key = keyOf(url)
         if (entries.containsKey(key) || !inFlight.add(key)) return
@@ -199,6 +202,7 @@ class MediaCache(context: Context) {
 
     @Synchronized
     private fun enforceCap() {
+        val maxBytes = settings.musicCacheLimitBytes()
         var total = entries.values.sumOf { it.size }
         if (total <= maxBytes) return
         for (entry in entries.values.sortedBy { it.lastUsed }) {
@@ -207,6 +211,14 @@ class MediaCache(context: Context) {
             entries.remove(entry.key)
             total -= entry.size
         }
+        save()
+    }
+
+    /** Delete every saved track (the person asked to free the space). */
+    @Synchronized
+    fun clear() {
+        entries.values.forEach { File(dir, it.file).delete() }
+        entries.clear()
         save()
     }
 

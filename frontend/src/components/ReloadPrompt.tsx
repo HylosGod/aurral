@@ -1,6 +1,15 @@
 import { useRegisterSW } from "virtual:pwa-register/react";
 
 function ReloadPrompt() {
+  // The native shell can turn off every offline copy ("Server only").
+  const offlineMode = (
+    globalThis as { AurralOffline?: { mode?: () => string } }
+  ).AurralOffline?.mode?.();
+  if (offlineMode === "server") return null;
+  return <ServiceWorkerReloadPrompt />;
+}
+
+function ServiceWorkerReloadPrompt() {
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
