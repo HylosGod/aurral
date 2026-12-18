@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import org.json.JSONObject
 import org.aurral.app.connect.ConnectScreen
 import org.aurral.app.notify.ApprovalNotifier
 import org.aurral.app.security.SecureStore
@@ -82,6 +83,10 @@ fun AurralApp(requestedPath: String? = null) {
     // Only set after a biometric unlock: normal launches use the WebView's
     // own session, which survives restarts.
     var injectToken by remember { mutableStateOf<String?>(null) }
+    // A saved login filled into the sign-in form (after signing out, the
+    // session token is revoked, so the login itself is what the fingerprint
+    // unlocks).
+    var injectLogin by remember { mutableStateOf<String?>(null) }
     val connector = remember(serverUrl, tailnetKey) {
         val target = serverUrl
         val key = tailnetKey
@@ -144,8 +149,16 @@ fun AurralApp(requestedPath: String? = null) {
                     val session =
                         savedSessions.firstOrNull { it.serverUrl == settings.serverUrl }
                             ?: savedSessions.firstOrNull() ?: return
-                    serverUrl = serverUrl ?: session.serverUrl
-                    injectToken = session.token
+                    val login = secureStore.readLogin()
+                    if (login != null) {
+                        injectLogin = JSONObject()
+                            .put("username", login.username)
+                            .put("password", login.password)
+                            .toString()
+                    } else {
+                        serverUrl = serverUrl ?: session.serverUrl
+                        injectToken = session.token
+                    }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -222,6 +235,9 @@ fun AurralApp(requestedPath: String? = null) {
                 },
                 canUnlock = canUseBiometrics,
                 onUnlockRequested = { promptUnlock() },
+                onLoginSeen = { user, pass -> secureStore.rememberLogin(user, pass) },
+                injectLogin = injectLogin,
+                onLoginInjected = { injectLogin = null },
                 onChangeServer = { editingServer = true },
                 onDisconnect = {
                     connector?.stop()

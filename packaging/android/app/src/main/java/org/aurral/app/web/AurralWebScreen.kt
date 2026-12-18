@@ -110,12 +110,18 @@ fun AurralWebScreen(
     canUnlock: Boolean = false,
     /** Asks for the fingerprint so the saved session can be applied. */
     onUnlockRequested: () -> Unit = {},
+    /** After a successful sign-in: the login that produced the token. */
+    onLoginSeen: (String, String) -> Unit = { _, _ -> },
+    /** A saved login to fill into the sign-in form (JSON username/password). */
+    injectLogin: String? = null,
+    onLoginInjected: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     // The last token handed to the page: a new unlock injects again.
     var lastInjectedToken by remember { mutableStateOf<String?>(null) }
+    var lastInjectedLogin by remember { mutableStateOf<String?>(null) }
     // The server's sign-in form is showing: offer the fingerprint shortcut.
     var onSignInPage by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -133,6 +139,35 @@ fun AurralWebScreen(
         failures.removeAll { now - it > 30_000 }
         if (failures.size >= 8) loadError = message
     }
+    // The fingerprint unlock fills the sign-in form and submits it.
+    LaunchedEffect(injectLogin, webView) {
+        val view = webView ?: return@LaunchedEffect
+        val login = injectLogin ?: return@LaunchedEffect
+        if (login == lastInjectedLogin) return@LaunchedEffect
+        lastInjectedLogin = login
+        val parsed = runCatching { JSONObject(login) }.getOrNull() ?: return@LaunchedEffect
+        val quotedUser = JSONObject.quote(parsed.optString("username"))
+        val quotedPass = JSONObject.quote(parsed.optString("password"))
+        view.evaluateJavascript(
+            """(function(){
+  var forms = [].slice.call(document.querySelectorAll('form'));
+  var form = forms.filter(function(f){ return f.querySelector('input[type=password]') && !/Request account/i.test(f.textContent || ''); })[0];
+  if (!form) return false;
+  var inputs = [].slice.call(form.querySelectorAll('input'));
+  var user = inputs.filter(function(i){ return /user|email/i.test(i.name + i.placeholder + i.autocomplete); })[0] || inputs[0];
+  var pass = form.querySelector('input[type=password]');
+  var set = function(el, v) { var s = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set; s.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+  if (user) set(user, $quotedUser);
+  if (pass) set(pass, $quotedPass);
+  var submit = form.querySelector('button[type=submit]');
+  if (submit) submit.click();
+  return true;
+})()""".trimIndent(),
+            null,
+        )
+        onLoginInjected()
+    }
+
     // A tapped notification opens the page it points at (e.g. approvals).
     LaunchedEffect(openPath, webView) {
         if (!openPath.isNullOrBlank() && webView != null) {
@@ -214,6 +249,7 @@ fun AurralWebScreen(
         val view = webView ?: return@LaunchedEffect
         PlaybackController.attach(view)
         var lastToken = ""
+        var lastTypedLogin: Pair<String, String>? = null
         try {
             while (true) {
                 val raw = suspendCancellableCoroutine<String?> { continuation ->
@@ -226,16 +262,30 @@ fun AurralWebScreen(
                 val pageRaw = suspendCancellableCoroutine<String?> { continuation ->
                     view.evaluateJavascript(
                         "(function(){var t=localStorage.getItem('auth_token')||sessionStorage.getItem('auth_token')||'';" +
-                            "return {token:t,title:document.title};})()",
+                            "var form=[].slice.call(document.querySelectorAll('form')).filter(function(f){return f.querySelector('input[type=password]') && !/Request account/i.test(f.textContent||'');})[0];" +
+                            "var u='',p='';" +
+                            "if(form){var inputs=[].slice.call(form.querySelectorAll('input'));" +
+                            "var user=inputs.filter(function(i){return /user|email/i.test(i.name+i.placeholder+i.autocomplete);})[0]||inputs[0];" +
+                            "var pass=form.querySelector('input[type=password]');u=user?user.value:'';p=pass?pass.value:'';}" +
+                            "return {token:t,title:document.title,username:u,password:p};})()",
                     ) { value -> continuation.resume(value) }
                 }
                 val page = runCatching { JSONObject(pageRaw ?: "{}") }.getOrNull()
                 val token = page?.optString("token").orEmpty()
                 val title = page?.optString("title").orEmpty()
                 onSignInPage = token.isBlank() && title.contains("Sign in", ignoreCase = true)
+                val typedUser = page?.optString("username").orEmpty()
+                val typedPass = page?.optString("password").orEmpty()
+                if (typedUser.isNotBlank() && typedPass.isNotBlank()) {
+                    lastTypedLogin = typedUser to typedPass
+                }
                 if (token.isNotBlank() && token != lastToken) {
                     lastToken = token
                     onTokenSeen(token)
+                    lastTypedLogin?.let { (user, pass) ->
+                        onLoginSeen(user, pass)
+                        lastTypedLogin = null
+                    }
                 } else if (token.isBlank() && lastToken.isNotBlank()) {
                     // Signed out by the server: the shell offers the
                     // fingerprint (or password) to get back in.
@@ -260,7 +310,9 @@ fun AurralWebScreen(
                         )
                     }
                 }
-                delay(2000)
+                // Read the sign-in form often enough to catch the credentials
+                // before they are submitted and the page changes.
+                delay(if (onSignInPage) 500 else 2000)
             }
         } finally {
             PlaybackController.detach(view)

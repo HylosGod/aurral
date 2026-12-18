@@ -57,6 +57,37 @@ class SecureStore(context: Context) {
         prefs.edit().remove(storageKey).apply()
     }
 
+    /**
+     * The login itself (username + password), encrypted like the sessions and
+     * only used after a fingerprint check. Saved after a successful sign-in so
+     * the fingerprint can fill the form again - a session token would be dead
+     * by then, because signing out revokes it.
+     */
+    data class SavedLogin(val username: String, val password: String)
+
+    private val loginKey = "login"
+
+    fun readLogin(): SavedLogin? {
+        val raw = prefs.getString(loginKey, null) ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            val username = json.optString("username")
+            val password = json.optString("password")
+            if (username.isBlank() || password.isBlank()) null else SavedLogin(username, password)
+        }.getOrNull()
+    }
+
+    fun rememberLogin(username: String, password: String) {
+        if (username.isBlank() || password.isBlank()) return
+        prefs.edit()
+            .putString(loginKey, JSONObject().put("username", username).put("password", password).toString())
+            .apply()
+    }
+
+    fun forgetLogin() {
+        prefs.edit().remove(loginKey).apply()
+    }
+
     private fun save(items: List<SavedSession>) {
         val array = JSONArray()
         for (item in items) {
