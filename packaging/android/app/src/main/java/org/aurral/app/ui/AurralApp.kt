@@ -110,6 +110,8 @@ fun AurralApp(requestedPath: String? = null) {
             ) == BiometricManager.BIOMETRIC_SUCCESS
     }
     val firstSaved = savedSessions.firstOrNull()
+    // The fingerprint can only stand in when a session was saved before.
+    val canUseBiometrics = biometricsAvailable && savedSessions.isNotEmpty()
     var serverUrl by remember { mutableStateOf(settings.serverUrl ?: firstSaved?.serverUrl) }
     var tailnetKey by remember { mutableStateOf(settings.tailnetAuthKey) }
     var effectiveUrl by remember { mutableStateOf<String?>(null) }
@@ -181,7 +183,10 @@ fun AurralApp(requestedPath: String? = null) {
                 override fun onAuthenticationSucceeded(
                     result: BiometricPrompt.AuthenticationResult,
                 ) {
-                    val session = savedSessions.firstOrNull() ?: return
+                    // Prefer the session saved for the server currently shown.
+                    val session =
+                        savedSessions.firstOrNull { it.serverUrl == settings.serverUrl }
+                            ?: savedSessions.firstOrNull() ?: return
                     settings.serverUrl = session.serverUrl
                     serverUrl = session.serverUrl
                     injectToken = session.token
@@ -278,6 +283,8 @@ fun AurralApp(requestedPath: String? = null) {
                     // for the password, with the saved session.
                     if (savedSessions.isNotEmpty()) locked = true
                 },
+                canUnlock = canUseBiometrics,
+                onUnlockRequested = { promptUnlock() },
                 onChangeServer = { editingServer = true },
                 onDisconnect = {
                     connector?.stop()

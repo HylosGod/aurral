@@ -106,11 +106,17 @@ fun AurralWebScreen(
     onTokenSeen: (String) -> Unit = {},
     /** The page lost its session (server said it is invalid). */
     onTokenLost: () -> Unit = {},
+    /** A saved session exists and the phone can check a fingerprint. */
+    canUnlock: Boolean = false,
+    /** Asks for the fingerprint so the saved session can be applied. */
+    onUnlockRequested: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var injected by remember { mutableStateOf(false) }
+    // The server's sign-in form is showing: offer the fingerprint shortcut.
+    var onSignInPage by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
     val failures = remember { mutableListOf<Long>() }
@@ -214,16 +220,18 @@ fun AurralWebScreen(
                         "window.__aurralNativePlayer ? window.__aurralNativePlayer.getState() : null",
                     ) { value -> continuation.resume(value) }
                 }
-                // Keep the signed-in token so a fingerprint can restore it later.
-                val tokenRaw = suspendCancellableCoroutine<String?> { continuation ->
+                // Keep the signed-in token so a fingerprint can restore it later,
+                // and notice when the server's sign-in form is what is showing.
+                val pageRaw = suspendCancellableCoroutine<String?> { continuation ->
                     view.evaluateJavascript(
-                        "localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || ''",
+                        "(function(){var t=localStorage.getItem('auth_token')||sessionStorage.getItem('auth_token')||'';" +
+                            "return {token:t,title:document.title};})()",
                     ) { value -> continuation.resume(value) }
                 }
-                val token = tokenRaw
-                    ?.takeIf { it.startsWith("\"") }
-                    ?.let { runCatching { JSONObject("{\"t\":$it}").optString("t") }.getOrNull() }
-                    .orEmpty()
+                val page = runCatching { JSONObject(pageRaw ?: "{}") }.getOrNull()
+                val token = page?.optString("token").orEmpty()
+                val title = page?.optString("title").orEmpty()
+                onSignInPage = token.isBlank() && title.contains("Sign in", ignoreCase = true)
                 if (token.isNotBlank() && token != lastToken) {
                     lastToken = token
                     onTokenSeen(token)
@@ -441,6 +449,17 @@ fun AurralWebScreen(
                     Button(onClick = onChangeServer) { Text("Change server") }
                 }
             }
+        }
+        // On the server's sign-in form: one fingerprint instead of typing the
+        // username and password.
+        if (onSignInPage && canUnlock && loadError == null) {
+            Button(
+                onClick = onUnlockRequested,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 88.dp)
+                    .fillMaxWidth(0.8f),
+            ) { Text("Unlock with fingerprint") }
         }
     }
     // onDisconnect is wired from the app-level overflow menu in a later pass.
