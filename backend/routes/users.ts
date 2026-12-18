@@ -300,8 +300,18 @@ export default new Hono<AppEnv>()
   // --- Account requests from the app ---------------------------------------
   .get("/registration-requests", requireAuth, requireAdmin, (c) => {
     const rows = db
-      .prepare<[], { id: number; username: string; note: string | null; created_at: number }>(
-        `SELECT id, username, note, created_at FROM registration_requests
+      .prepare<
+        [],
+        {
+          id: number;
+          username: string;
+          note: string | null;
+          created_at: number;
+          user_agent: string | null;
+          ip_address: string | null;
+        }
+      >(
+        `SELECT id, username, note, created_at, user_agent, ip_address FROM registration_requests
          WHERE status = 'pending' ORDER BY id`,
       )
       .all();
@@ -312,6 +322,8 @@ export default new Hono<AppEnv>()
           username: row.username,
           note: row.note,
           createdAt: row.created_at,
+          userAgent: row.user_agent,
+          ipAddress: row.ip_address,
         })),
       },
       200,

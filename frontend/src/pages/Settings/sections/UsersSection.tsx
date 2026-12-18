@@ -212,7 +212,12 @@ function AccountRequestsGroup() {
           key={request.id}
           label={request.username}
           help={
-            [request.note, new Date(request.createdAt).toLocaleString()]
+            [
+              request.note,
+              request.userAgent,
+              request.ipAddress,
+              new Date(request.createdAt).toLocaleString(),
+            ]
               .filter(Boolean)
               .join(" · ") || undefined
           }

@@ -1411,6 +1411,18 @@ const addRegistrationRequests: Migration = (db) =>
       ON registration_requests (lower(username)) WHERE status = 'pending';
   `);
 
+// Where an account request came from, for the admin deciding on it.
+const captureRegistrationRequestOrigin: Migration = (db) => {
+  const has = (column: string) =>
+    Boolean(
+      db
+        .prepare<[string], { 1: number }>("SELECT 1 FROM pragma_table_info('registration_requests') WHERE name = ?")
+        .get(column),
+    );
+  if (!has("user_agent")) db.exec("ALTER TABLE registration_requests ADD COLUMN user_agent TEXT");
+  if (!has("ip_address")) db.exec("ALTER TABLE registration_requests ADD COLUMN ip_address TEXT");
+};
+
 // A clean replacement keeps its restrictions on the job: only explicit copies,
 // and (when the old file's origin is known) only the same provider. They must
 // survive restarts and retries, so they live in the database, not the payload.
@@ -1487,6 +1499,7 @@ export const migrations: Migration[] = [
   storeLibraryScanReads,
   storeCleanReplacementRestrictions,
   addRegistrationRequests,
+  captureRegistrationRequestOrigin,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
-import { userOps } from "../db/helpers/index.ts";
+import { dbOps, userOps } from "../db/helpers/index.ts";
 import {
   createSession,
   deleteSession,
@@ -217,10 +217,35 @@ export default new Hono<AppEnv>()
       if (Number(pending?.n ?? 0) >= 50) {
         return c.json({ error: "Too many requests are waiting; try again later" }, 429);
       }
-      db.prepare(
-        `INSERT INTO registration_requests (username, password_hash, note, created_at)
-         VALUES (?, ?, ?, ?)`,
-      ).run(username, hashPassword(body.password), body.note || null, Date.now());
+      const inserted = db
+        .prepare(
+          `INSERT INTO registration_requests (username, password_hash, note, created_at, user_agent, ip_address)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          username,
+          hashPassword(body.password),
+          body.note || null,
+          Date.now(),
+          c.req.header("user-agent") || null,
+          c.var.clientIp || null,
+        );
+      // Tell the admins right away; the inbox item opens the approval page.
+      const requestId = Number(inserted.lastInsertRowid);
+      const admins = db
+        .prepare<[], { id: number }>("SELECT id FROM users WHERE role = 'admin' AND status = 'active'")
+        .all();
+      for (const admin of admins) {
+        dbOps.upsertInboxItem({
+          userId: admin.id,
+          kind: "accountRequest",
+          sourceKey: String(requestId),
+          title: `${username} wants an account`,
+          subtitle: body.note || "Tap to approve or deny",
+          href: "/settings/users",
+          metadata: { requestId, username },
+        });
+      }
       return c.json(
         {
           requested: true,
