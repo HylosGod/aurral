@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,11 +39,21 @@ import androidx.compose.ui.viewinterop.AndroidView
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun AurralWebScreen(serverUrl: String, onDisconnect: () -> Unit) {
+fun AurralWebScreen(
+    serverUrl: String,
+    onDisconnect: () -> Unit,
+    openPath: String? = null,
+) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
+    // A tapped notification opens the page it points at (e.g. approvals).
+    LaunchedEffect(openPath, webView) {
+        if (!openPath.isNullOrBlank() && webView != null) {
+            webView?.loadUrl(serverUrl.trimEnd('/') + openPath)
+        }
+    }
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->

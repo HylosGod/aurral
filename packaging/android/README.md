@@ -13,6 +13,13 @@ automatically - both the stock and the forked server.
   Links to other sites open in the system browser; the hardware back button
   walks the in-app history first.
 - **Login** happens on the server's own sign-in page; nothing is stored here.
+- **Native account-request notifications**: while connected, a periodic
+  background check (WorkManager, 15 min minimum, authenticated with the
+  WebView session cookie) raises a real Android notification - "User
+  approval: <name>" - when someone asks for an account. Tapping it opens the
+  app directly on the approval page (Settings > Users). No push service and
+  no third-party account is involved; instant push would need an FCM sender
+  in the server.
 
 ## Included but disabled
 
