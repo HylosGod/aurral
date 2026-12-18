@@ -8,7 +8,14 @@ import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { DotLoader } from "../../../components/DotLoader";
 import { useAuth } from "../../../contexts/AuthContext";
 import { SettingsInput } from "../components/SettingsField";
-import { useSettingsUsers } from "../hooks/useSettingsUsers";
+import {
+  decideRegistrationRequest,
+  useRegistrationRequests,
+  useSettingsUsers,
+} from "../hooks/useSettingsUsers";
+import { useMutation } from "@tanstack/react-query";
+import { useToast } from "../../../contexts/ToastContext";
+import { getApiErrorMessage } from "../../../utils/api/errors.ts";
 import { useServerSettings } from "../SettingsProviders";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import type { SettingsState } from "../utils";
@@ -178,6 +185,59 @@ function DefaultPermissionsPage() {
         onChange={(defaultPermissions) => void saveSecurity({ defaultPermissions })}
       />
     </SettingsPage>
+  );
+}
+
+// Account requests sent from the app's sign-in page. Approving creates the
+// account with the default permissions; the admin never sees the password.
+function AccountRequestsGroup() {
+  const requests = useRegistrationRequests();
+  const { showError, showSuccess } = useToast();
+  const decide = useMutation({
+    mutationFn: ({ id, approve }: { id: number; approve: boolean }) =>
+      decideRegistrationRequest(id, approve),
+    onSuccess: (_result, variables) =>
+      showSuccess(variables.approve ? "Account approved" : "Request denied"),
+    onError: (error) => showError(getApiErrorMessage(error, "Couldn't decide the request")),
+  });
+  const list = requests.data?.requests ?? [];
+  if (!list.length) return null;
+  return (
+    <SettingsGroup
+      title="Account requests"
+      note="People who asked for an account from the app. Approving creates their account with the default permissions."
+    >
+      {list.map((request) => (
+        <SettingsRow
+          key={request.id}
+          label={request.username}
+          help={
+            [request.note, new Date(request.createdAt).toLocaleString()]
+              .filter(Boolean)
+              .join(" · ") || undefined
+          }
+        >
+          <div className="settings-inline-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: request.id, approve: true })}
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: request.id, approve: false })}
+            >
+              Deny
+            </button>
+          </div>
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
   );
 }
 
@@ -408,6 +468,7 @@ export function UsersSection() {
 
   return (
     <SettingsPage title="Users">
+      <AccountRequestsGroup />
       <UsersGroup users={users} />
       <SignInAndAccessGroup users={users} />
     </SettingsPage>

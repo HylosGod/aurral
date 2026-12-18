@@ -1390,6 +1390,27 @@ const storeLibraryScanReads: Migration = (db) =>
     );
   `);
 
+// Account requests from the app: a visitor asks for an account, an admin
+// approves or denies it. Passwords are hashed when the request is made, so the
+// admin never sees or handles them.
+const addRegistrationRequests: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS registration_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      note TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      decided_by INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_registration_requests_status
+      ON registration_requests (status, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_requests_pending_name
+      ON registration_requests (lower(username)) WHERE status = 'pending';
+  `);
+
 // A clean replacement keeps its restrictions on the job: only explicit copies,
 // and (when the old file's origin is known) only the same provider. They must
 // survive restarts and retries, so they live in the database, not the payload.
@@ -1465,6 +1486,7 @@ export const migrations: Migration[] = [
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
   storeCleanReplacementRestrictions,
+  addRegistrationRequests,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

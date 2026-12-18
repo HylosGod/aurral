@@ -8,6 +8,7 @@ import { releaseDeletedUserFromPlaylists } from "../services/playlists/playlistM
 import { Hono } from "hono";
 import * as v from "valibot";
 import { userOps, dbOps, userIdentityOps } from "../db/helpers/index.ts";
+import { db } from "../config/db-sqlite.ts";
 import { hashPassword, verifyPassword } from "../services/passwordHash.ts";
 import {
   requireAuth,
@@ -295,6 +296,62 @@ export default new Hono<AppEnv>()
       const failure = asAppError(e);
       return c.json({ error: "Failed to create user", message: failure?.message }, 500);
     }
+  })
+  // --- Account requests from the app ---------------------------------------
+  .get("/registration-requests", requireAuth, requireAdmin, (c) => {
+    const rows = db
+      .prepare<[], { id: number; username: string; note: string | null; created_at: number }>(
+        `SELECT id, username, note, created_at FROM registration_requests
+         WHERE status = 'pending' ORDER BY id`,
+      )
+      .all();
+    return c.json(
+      {
+        requests: rows.map((row) => ({
+          id: row.id,
+          username: row.username,
+          note: row.note,
+          createdAt: row.created_at,
+        })),
+      },
+      200,
+    );
+  })
+  .post("/registration-requests/:id/approve", requireAuth, requireAdmin, (c) => {
+    const id = Number.parseInt(c.req.param("id"), 10);
+    const request = db
+      .prepare<[number], { id: number; username: string; password_hash: string }>(
+        "SELECT id, username, password_hash FROM registration_requests WHERE id = ? AND status = 'pending'",
+      )
+      .get(id);
+    if (!request) return c.json({ error: "Request not found" }, 404);
+    if (userOps.getUserByUsername(request.username)) {
+      db.prepare(
+        "UPDATE registration_requests SET status='denied', decided_at=?, decided_by=? WHERE id=?",
+      ).run(Date.now(), c.var.user.id, id);
+      return c.json({ error: "Username already exists" }, 409);
+    }
+    const created = userOps.createUser(request.username, request.password_hash, "user");
+    if (!created) return c.json({ error: "Failed to create user" }, 500);
+    db.prepare(
+      "UPDATE registration_requests SET status='approved', decided_at=?, decided_by=? WHERE id=?",
+    ).run(Date.now(), c.var.user.id, id);
+    reconcileLocalBypassAfterUserMutation();
+    return c.json(
+      { user: { id: created.id, username: created.username, role: created.role } },
+      201,
+    );
+  })
+  .post("/registration-requests/:id/deny", requireAuth, requireAdmin, (c) => {
+    const id = Number.parseInt(c.req.param("id"), 10);
+    const result = db
+      .prepare(
+        "UPDATE registration_requests SET status='denied', decided_at=?, decided_by=? WHERE id=? AND status='pending'",
+      )
+      .run(Date.now(), c.var.user.id, id);
+    return Number(result.changes) > 0
+      ? c.json({ denied: true }, 200)
+      : c.json({ error: "Request not found" }, 404);
   })
   .patch("/:id", requireAuth, validate("json", updateUserBody), (c) => {
     try {

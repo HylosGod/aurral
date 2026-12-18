@@ -84,6 +84,7 @@ const openPaths = new Set([
   "/api/filesystem/browse",
   "/api/filesystem/ensure",
   "/api/auth/login",
+  "/api/auth/register-request",
   "/api/auth/pair",
   "/api/auth/connect-exchange",
   "/api/auth/oidc/login",
@@ -105,6 +106,7 @@ const connectOpenPaths = new Set([
   "/api/health/live",
   "/api/health/bootstrap",
   "/api/auth/login",
+  "/api/auth/register-request",
   "/api/auth/pair",
   "/api/auth/connect-exchange",
 ]);

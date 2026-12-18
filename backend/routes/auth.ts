@@ -20,10 +20,12 @@ import {
   getApiKey,
   isApiKeyManagedByEnv,
   isCrossSite,
+  requirePasswordStrength,
   rotateApiKey,
   buildPermissions,
 } from "../services/auth.ts";
 import { hashPassword, verifyPassword, needsRehash } from "../services/passwordHash.ts";
+import { db } from "../config/db-sqlite.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import {
@@ -105,6 +107,11 @@ const oidcLoginQuery = v.pipe(
   ),
 );
 const pairBody = v.object({ code: v.string() });
+const registerRequestBody = v.object({
+  username: v.pipe(v.string(), v.trim(), v.minLength(2), v.maxLength(64)),
+  password: v.pipe(v.string(), v.minLength(8), v.maxLength(200)),
+  note: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(300))),
+});
 const connectExchangeBody = v.object({
   assertion: v.pipe(v.string(), v.minLength(16), v.maxLength(4096)),
 });
@@ -178,6 +185,54 @@ export default new Hono<AppEnv>()
       return c.json(signedIn(c, user, true), 200);
     } catch {
       return c.json({ error: "Login failed" }, 500);
+    }
+  })
+  // A visitor asks for an account; an admin approves or denies it later.
+  // The password is hashed right away - the admin never handles it.
+  .post("/register-request", validate("json", registerRequestBody), (c) => {
+    try {
+      if (isOidcOnly()) {
+        return c.json(
+          {
+            error: "password_sign_in_disabled",
+            message: "Password sign-in is turned off on this server.",
+          },
+          403,
+        );
+      }
+      const body = c.req.valid("json");
+      const username = body.username.trim().toLowerCase();
+      if (userOps.getUserByUsername(username)) {
+        return c.json({ error: "Username already exists" }, 409);
+      }
+      const strength = requirePasswordStrength(body.password);
+      if (!strength.valid) {
+        return c.json({ error: strength.error || "Password is too weak" }, 400);
+      }
+      const pending = db
+        .prepare<[], { n: number }>(
+          "SELECT COUNT(*) AS n FROM registration_requests WHERE status = 'pending'",
+        )
+        .get();
+      if (Number(pending?.n ?? 0) >= 50) {
+        return c.json({ error: "Too many requests are waiting; try again later" }, 429);
+      }
+      db.prepare(
+        `INSERT INTO registration_requests (username, password_hash, note, created_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(username, hashPassword(body.password), body.note || null, Date.now());
+      return c.json(
+        {
+          requested: true,
+          message: "Request sent. An admin has to approve it before you can sign in.",
+        },
+        202,
+      );
+    } catch (error) {
+      if (/UNIQUE/i.test(error instanceof Error ? error.message : String(error))) {
+        return c.json({ error: "A request for this name is already waiting" }, 409);
+      }
+      return c.json({ error: "Could not send the account request" }, 500);
     }
   })
   .post("/pair", validate("json", pairBody), (c) => {
