@@ -74,3 +74,19 @@ These are personal accounts or secrets - they can never be shipped.
 
 Without them the server still runs: the keyless providers answer and the
 features needing keys stay disabled until entered in the app.
+
+## Sharing beyond the tailnet (Funnel or a domain)
+
+Tailscale **Serve** already gives the server a private HTTPS name
+(`https://<machine>.<tailnet>.ts.net`, tailnet members only). To let people
+without Tailscale reach it, either enable **Funnel** for that name or put a
+domain in front (a Cloudflare Tunnel works well).
+
+> **Warning before exposing the server publicly**: anyone who finds the
+> address can reach the sign-in page, attempt passwords or submit account
+> requests. Use a strong unique admin password, keep account approval on,
+> prefer an extra auth layer (Cloudflare Access, basic auth) when possible,
+> and turn the exposure off when you no longer need it. The address is not
+> secret - certificate transparency logs publish it.
+
+The Android app asks for confirmation before connecting to a public address.

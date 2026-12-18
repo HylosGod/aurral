@@ -2,6 +2,7 @@ package org.aurral.app.connect
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -36,17 +37,15 @@ fun ConnectScreen(initial: String?, onConnected: (String, String?) -> Unit) {
     var tailnetKey by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // A public address needs an explicit "I understand" before connecting.
+    var pendingPublic by remember { mutableStateOf<Pair<String, String?>?>(null) }
     val scope = rememberCoroutineScope()
 
-    fun connect() {
-        val normalized = ServerAddress.normalize(address) ?: run {
-            error = "Enter the server address"
-            return
-        }
+    fun proceed(normalized: String, key: String?) {
         // With an auth key the app joins the tailnet itself, so a tailnet
         // address is not reachable from here yet - the WebView proves it.
-        if (tailnetKey.isNotBlank()) {
-            onConnected(normalized, tailnetKey.trim())
+        if (key != null) {
+            onConnected(normalized, key)
             return
         }
         busy = true
@@ -58,6 +57,19 @@ fun ConnectScreen(initial: String?, onConnected: (String, String?) -> Unit) {
                 .onSuccess { url -> onConnected(url, null) }
                 .onFailure { failure -> error = failure.message ?: "Could not reach the server" }
         }
+    }
+
+    fun connect() {
+        val normalized = ServerAddress.normalize(address) ?: run {
+            error = "Enter the server address"
+            return
+        }
+        val key = tailnetKey.trim().ifBlank { null }
+        if (ServerAddress.isPublicAddress(normalized)) {
+            pendingPublic = normalized to key
+            return
+        }
+        proceed(normalized, key)
     }
 
     Column(
@@ -110,9 +122,33 @@ fun ConnectScreen(initial: String?, onConnected: (String, String?) -> Unit) {
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
+        pendingPublic?.let { (url, key) ->
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                Text(
+                    "This server is on the public internet",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "Anyone who finds this address can reach its sign-in page, try passwords or ask for an account. Use a strong unique password, keep account approval on, and share the address only with people you trust.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(modifier = Modifier.padding(top = 8.dp)) {
+                    Button(onClick = { pendingPublic = null }) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            pendingPublic = null
+                            proceed(url, key)
+                        },
+                        modifier = Modifier.padding(start = 8.dp),
+                    ) { Text("I understand, continue") }
+                }
+            }
+        }
         Button(
             onClick = { connect() },
-            enabled = !busy && address.isNotBlank(),
+            enabled = !busy && address.isNotBlank() && pendingPublic == null,
             modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
         ) {
             if (busy) CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp)) else Text("Connect")

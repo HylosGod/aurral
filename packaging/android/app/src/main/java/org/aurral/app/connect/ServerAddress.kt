@@ -45,6 +45,21 @@ object ServerAddress {
         }
     }
 
+    /**
+     * True when the address is reachable from the open internet (a domain or
+     * public IP) rather than the LAN or the tailnet.
+     */
+    fun isPublicAddress(baseUrl: String): Boolean {
+        val uri = Uri.parse(baseUrl)
+        val host = uri.host ?: return false
+        if (host == "localhost" || host.endsWith(".local")) return false
+        val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").find(host) ?: return true
+        val (a, b) = ipv4.destructured.component1().toInt() to
+            ipv4.destructured.component2().toInt()
+        // Private ranges plus 100.64/10 (tailnet / CGNAT).
+        return !(a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) || (a == 100 && b in 64..127))
+    }
+
     /** Reachability check against the server's public health endpoint. */
     fun probe(baseUrl: String): Result<String> = runCatching {
         val connection = (URL("$baseUrl/api/health/bootstrap").openConnection() as HttpURLConnection).apply {
