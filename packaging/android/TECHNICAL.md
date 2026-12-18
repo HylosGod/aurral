@@ -204,6 +204,17 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Install it
 with `adb install` or by copying it to the phone. A release build needs a
 signing key (store it outside the repo).
 
+## Known issues
+
+- **MAJOR - rotating the screen signs the session out.** After signing in to
+  the server, a rotation recreates the activity (that is what fixed the stale
+  WebView viewport) and the new WebView comes up signed out. Needs
+  reproduction on a device, then a fix: keep the WebView session (cookie and
+  local storage) across recreation, or keep the activity alive and resize the
+  WebView instead. Reported Dec 18, 2026; not yet fixed.
+- Rotation also restarts playback for the same reason (the WebView is
+  recreated).
+
 ## Limitations
 
 - The UI is the server's web UI, so its look follows the server version; a
