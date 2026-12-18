@@ -4,9 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -15,11 +19,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,7 +39,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+
+/**
+ * This WebView reports the right window size but can keep a 0-height layout
+ * root (observed after rotation on Android 17), which renders as a black
+ * screen. Pinning html/body/app-shell to the real innerHeight fixes it, and
+ * the resize handler keeps it correct in both orientations.
+ */
+private const val PIN_VIEWPORT_HEIGHT_SCRIPT = """
+(() => {
+  const pin = () => {
+    const h = window.innerHeight;
+    if (!h) return;
+    document.documentElement.style.height = h + 'px';
+    document.documentElement.style.overflow = 'auto';
+    document.body.style.height = h + 'px';
+    const shell = document.querySelector('.app-shell');
+    if (shell) { shell.style.height = h + 'px'; shell.style.minHeight = h + 'px'; }
+  };
+  pin();
+  setTimeout(pin, 500);
+  setTimeout(pin, 2000);
+  if (!window.__aurralViewportPinned) {
+    window.__aurralViewportPinned = true;
+    window.addEventListener('resize', pin);
+  }
+})();
+"""
 
 /**
  * The app surface: the server's own UI with no browser chrome. Links to other
@@ -47,6 +85,7 @@ fun AurralWebScreen(
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
     // A tapped notification opens the page it points at (e.g. approvals).
     LaunchedEffect(openPath, webView) {
@@ -80,6 +119,15 @@ fun AurralWebScreen(
                     }
                     setBackgroundColor(android.graphics.Color.BLACK)
                     webChromeClient = object : WebChromeClient() {
+                        // Page console errors show up in logcat (and DevTools).
+                        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                            Log.d(
+                                "AurralWeb",
+                                "${message.message()} @ ${message.sourceId()}:${message.lineNumber()}",
+                            )
+                            return true
+                        }
+
                         // Only the connected server may use the microphone (the
                         // "Identify music" feature); everything else is denied.
                         override fun onPermissionRequest(request: PermissionRequest) {
@@ -105,8 +153,25 @@ fun AurralWebScreen(
                         }
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            loadError = null
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             loading = false
+                            view?.evaluateJavascript(PIN_VIEWPORT_HEIGHT_SCRIPT, null)
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (request?.isForMainFrame != true) return
+                            loading = false
+                            loadError =
+                                error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                    ?: "The server could not be reached"
                         }
 
                         override fun shouldOverrideUrlLoading(
@@ -139,6 +204,27 @@ fun AurralWebScreen(
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
                 color = MaterialTheme.colorScheme.primary,
             )
+        }
+        // A silent black screen is never the answer: show what failed.
+        loadError?.let { errorText ->
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Couldn't open your server", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    errorText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+                )
+                Button(onClick = {
+                    loadError = null
+                    loading = true
+                    webView?.reload()
+                }) { Text("Retry") }
+            }
         }
     }
     // onDisconnect is wired from the app-level overflow menu in a later pass.

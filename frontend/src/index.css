@@ -182,7 +182,7 @@ body {
   margin: 0;
   background: var(--aurral-chrome);
   background-attachment: fixed;
-  background-size: 100% 100dvh;
+  background-size: 100% calc(var(--app-vh, 1vh) * 100);
   background-repeat: no-repeat;
   background-color: var(--aurral-chrome);
   color: var(--aurral-text);
@@ -1080,8 +1080,8 @@ textarea:disabled {
 .app-shell {
   --sidebar-brand-width: 10rem;
 
-  height: 100dvh;
-  min-height: 100dvh;
+  height: calc(var(--app-vh, 1vh) * 100);
+  min-height: calc(var(--app-vh, 1vh) * 100);
   overflow: hidden;
   background: var(--aurral-chrome);
   color: var(--aurral-text);
@@ -1091,7 +1091,7 @@ textarea:disabled {
 
 .app-content {
   display: flex;
-  height: 100dvh;
+  height: calc(var(--app-vh, 1vh) * 100);
   min-width: 0;
   min-height: 0;
   flex-direction: column;
@@ -1276,7 +1276,7 @@ textarea:disabled {
   z-index: var(--aurral-z-popover);
   display: grid;
   width: min(28rem, calc(100vw - 2rem));
-  max-height: min(32rem, calc(100dvh - 6rem));
+  max-height: min(32rem, calc(calc(var(--app-vh, 1vh) * 100) - 6rem));
   gap: 1rem;
   overflow-y: auto;
   padding: 1rem;
@@ -1411,7 +1411,7 @@ textarea:disabled {
   inset-inline: 0;
   bottom: 0;
   z-index: calc(var(--aurral-z-overlay) + 1);
-  max-height: calc(100dvh - 4rem);
+  max-height: calc(calc(var(--app-vh, 1vh) * 100) - 4rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.5rem 0.5rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
@@ -1629,7 +1629,7 @@ textarea:disabled {
     left: 0.75rem;
     width: auto;
     max-width: none;
-    max-height: calc(100dvh - 10rem);
+    max-height: calc(calc(var(--app-vh, 1vh) * 100) - 10rem);
   }
 
   .app-mobile-back {
@@ -1796,7 +1796,7 @@ textarea:disabled {
     width: auto !important;
     min-width: 0 !important;
     max-width: none !important;
-    max-height: 75dvh !important;
+    max-height: calc(var(--app-vh, 1vh) * 75) !important;
     margin: 0 !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
@@ -1978,7 +1978,7 @@ textarea:disabled {
     ) {
     width: 100%;
     max-width: none;
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 1.5rem);
+    max-height: calc(calc(var(--app-vh, 1vh) * 100) - env(safe-area-inset-top, 0px) - 1.5rem);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-bottom: calc(var(--mobile-sheet-padding, 1.5rem) + env(safe-area-inset-bottom, 0px));
@@ -3058,7 +3058,7 @@ textarea:disabled {
   right: 0;
   z-index: var(--aurral-z-popover);
   width: min(24rem, calc(100vw - 2rem));
-  max-height: min(34rem, calc(100dvh - 5rem));
+  max-height: min(34rem, calc(calc(var(--app-vh, 1vh) * 100) - 5rem));
   overflow: visible;
 }
 
@@ -3169,7 +3169,7 @@ textarea:disabled {
 
 .app-inbox-menu__list {
   display: grid;
-  max-height: min(29rem, calc(100dvh - 10rem));
+  max-height: min(29rem, calc(calc(var(--app-vh, 1vh) * 100) - 10rem));
   overflow-y: auto;
   padding: 0.5rem;
   scrollbar-width: none;
@@ -6298,7 +6298,7 @@ textarea:disabled {
   flex-direction: column;
   width: 100%;
   max-width: 32rem;
-  height: min(600px, 90dvh);
+  height: min(600px, calc(var(--app-vh, 1vh) * 90));
   overflow: hidden;
 }
 
@@ -8082,7 +8082,7 @@ textarea:disabled {
   position: fixed;
   z-index: var(--aurral-z-popover);
   width: min(15rem, calc(100vw - 1rem));
-  max-height: calc(100dvh - 1rem);
+  max-height: calc(calc(var(--app-vh, 1vh) * 100) - 1rem);
   overflow: visible;
   padding: 0.25rem;
 }
@@ -8125,7 +8125,7 @@ textarea:disabled {
 .native-library-item-menu__panel .artist-menu-submenu__panel {
   right: auto;
   left: calc(100% + 0.5rem);
-  max-height: calc(100dvh - 1rem);
+  max-height: calc(calc(var(--app-vh, 1vh) * 100) - 1rem);
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -10221,7 +10221,7 @@ button.native-library-genre-row:focus-visible {
 
 .activity-info-modal {
   max-width: 42rem;
-  max-height: min(42rem, calc(100dvh - 2rem));
+  max-height: min(42rem, calc(calc(var(--app-vh, 1vh) * 100) - 2rem));
   overflow: auto;
 }
 
@@ -10278,7 +10278,7 @@ button.native-library-genre-row:focus-visible {
 .manual-search-modal .playlist-modal__body {
   display: grid;
   gap: 1rem;
-  max-height: min(38rem, calc(100dvh - 12rem));
+  max-height: min(38rem, calc(calc(var(--app-vh, 1vh) * 100) - 12rem));
   overflow: auto;
 }
 
@@ -10609,7 +10609,7 @@ button.native-library-genre-row:focus-visible {
 .settings-page__modal {
   width: 100%;
   max-width: 28rem;
-  max-height: 90dvh;
+  max-height: calc(var(--app-vh, 1vh) * 90);
   overflow-y: auto;
   padding: 1.5rem;
 }
@@ -10617,7 +10617,7 @@ button.native-library-genre-row:focus-visible {
 .settings-page__modal--integration {
   display: flex;
   flex-direction: column;
-  max-height: min(90dvh, 44rem);
+  max-height: min(calc(var(--app-vh, 1vh) * 90), 44rem);
   overflow: hidden;
   padding: 0;
 }
@@ -10672,7 +10672,7 @@ button.native-library-genre-row:focus-visible {
 
 .artwork-editor {
   max-width: 34rem;
-  max-height: min(90dvh, 46rem);
+  max-height: min(calc(var(--app-vh, 1vh) * 90), 46rem);
 }
 
 .artwork-editor__subtitle {
@@ -11453,7 +11453,7 @@ button.playlist-detail__cover {
 }
 
 .app-loading--screen {
-  min-height: 100dvh;
+  min-height: calc(var(--app-vh, 1vh) * 100);
 }
 
 ::view-transition-group(*),
@@ -11865,7 +11865,7 @@ button.playlist-detail__cover {
 }
 
 .match-modal__list {
-  height: min(22rem, calc(100dvh - 18rem));
+  height: min(22rem, calc(calc(var(--app-vh, 1vh) * 100) - 18rem));
   margin: 0 -0.5rem;
   overflow-y: auto;
 }
@@ -14326,7 +14326,7 @@ button.playlist-detail__cover {
   }
 
   .now-playing__art {
-    width: min(100%, 22rem, calc(100dvh - 25rem));
+    width: min(100%, 22rem, calc(calc(var(--app-vh, 1vh) * 100) - 25rem));
     min-width: 10rem;
     aspect-ratio: 1;
     align-self: center;
@@ -14342,7 +14342,7 @@ button.playlist-detail__cover {
 
   .now-playing__art-button {
     display: flex;
-    width: min(100%, 22rem, calc(100dvh - 25rem));
+    width: min(100%, 22rem, calc(calc(var(--app-vh, 1vh) * 100) - 25rem));
     min-width: 10rem;
     align-self: center;
     padding: 0;
@@ -14369,7 +14369,7 @@ button.playlist-detail__cover {
 
   .player-lyrics--sheet,
   .player-friends--sheet {
-    width: min(100%, 22rem, calc(100dvh - 25rem));
+    width: min(100%, 22rem, calc(calc(var(--app-vh, 1vh) * 100) - 25rem));
     min-width: 10rem;
     flex: none;
     align-self: center;
@@ -15053,9 +15053,9 @@ button.section-show-all {
   position: relative;
   display: flex;
   min-width: min(60vw, 18rem);
-  min-height: min(60dvh, 18rem);
+  min-height: min(calc(var(--app-vh, 1vh) * 60), 18rem);
   max-width: min(92vw, 1200px);
-  max-height: 92dvh;
+  max-height: calc(var(--app-vh, 1vh) * 92);
   align-items: center;
   justify-content: center;
 }
@@ -15063,7 +15063,7 @@ button.section-show-all {
 .artwork-lightbox__image {
   display: block;
   max-width: 100%;
-  max-height: 92dvh;
+  max-height: calc(var(--app-vh, 1vh) * 92);
   border-radius: var(--aurral-radius);
   box-shadow: var(--aurral-shadow-artwork);
   object-fit: contain;
@@ -15224,7 +15224,7 @@ button.section-show-all {
 .aurral-acct-modal {
   width: 100%;
   color: var(--aurral-text);
-  max-height: calc(100dvh - 2rem);
+  max-height: calc(calc(var(--app-vh, 1vh) * 100) - 2rem);
   overflow-x: hidden;
   overflow-y: auto;
   outline: none;
