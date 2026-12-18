@@ -163,7 +163,7 @@ fun AurralWebScreen(
   if (submit) submit.click();
   return true;
 })()""".trimIndent(),
-            null,
+            { result -> Log.i("AurralUnlock", "login form filled: " + result) },
         )
         onLoginInjected()
     }

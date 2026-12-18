@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import android.util.Log
 import org.json.JSONObject
 import org.aurral.app.connect.ConnectScreen
 import org.aurral.app.notify.ApprovalNotifier
@@ -150,6 +151,7 @@ fun AurralApp(requestedPath: String? = null) {
                         savedSessions.firstOrNull { it.serverUrl == settings.serverUrl }
                             ?: savedSessions.firstOrNull() ?: return
                     val login = secureStore.readLogin()
+                    Log.i("AurralUnlock", "biometric ok; saved login present: " + (login != null))
                     if (login != null) {
                         injectLogin = JSONObject()
                             .put("username", login.username)
@@ -235,7 +237,10 @@ fun AurralApp(requestedPath: String? = null) {
                 },
                 canUnlock = canUseBiometrics,
                 onUnlockRequested = { promptUnlock() },
-                onLoginSeen = { user, pass -> secureStore.rememberLogin(user, pass) },
+                onLoginSeen = { user, pass ->
+                    secureStore.rememberLogin(user, pass)
+                    Log.i("AurralUnlock", "login saved for " + user)
+                },
                 injectLogin = injectLogin,
                 onLoginInjected = { injectLogin = null },
                 onChangeServer = { editingServer = true },
