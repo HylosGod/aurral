@@ -73,8 +73,11 @@ fun AurralApp(requestedPath: String? = null) {
             ) == BiometricManager.BIOMETRIC_SUCCESS
     }
     val firstSaved = savedSessions.firstOrNull()
-    // The fingerprint can only stand in when a session was saved before.
-    val canUseBiometrics = biometricsAvailable && savedSessions.isNotEmpty()
+    // The fingerprint can only stand in when a session was saved before and
+    // the person allows it (some devices or people don't want it).
+    var biometricEnabled by remember { mutableStateOf(settings.biometricEnabled) }
+    val canUseBiometrics =
+        biometricsAvailable && biometricEnabled && savedSessions.isNotEmpty()
     var serverUrl by remember { mutableStateOf(settings.serverUrl ?: firstSaved?.serverUrl) }
     var tailnetKey by remember { mutableStateOf(settings.tailnetAuthKey) }
     var effectiveUrl by remember { mutableStateOf<String?>(null) }
@@ -237,6 +240,17 @@ fun AurralApp(requestedPath: String? = null) {
                 },
                 canUnlock = canUseBiometrics,
                 onUnlockRequested = { promptUnlock() },
+                biometricsAvailable = biometricsAvailable,
+                biometricAllowed = biometricEnabled,
+                onBiometricChanged = { allowed ->
+                    biometricEnabled = allowed
+                    settings.biometricEnabled = allowed
+                    // Off means off: the saved login is dropped too.
+                    if (!allowed) {
+                        secureStore.forgetLogin()
+                        Log.i("AurralUnlock", "fingerprint sign-in disabled; saved login dropped")
+                    }
+                },
                 onLoginSeen = { user, pass ->
                     secureStore.rememberLogin(user, pass)
                     Log.i("AurralUnlock", "login saved for " + user)

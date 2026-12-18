@@ -34,6 +34,11 @@ class ServerSettings(context: Context) {
             prefs.edit().putBoolean(KEY_TAILNET_ENABLED, value).apply()
         }
 
+    /** Fingerprint sign-in on the sign-in page (off keeps no login at all). */
+    var biometricEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BIOMETRIC, true)
+        set(value) = prefs.edit().putBoolean(KEY_BIOMETRIC, value).apply()
+
     /**
      * Loopback proxy port. It is the WebView origin, so it must stay the same
      * between launches - stored after the first successful start.
@@ -47,5 +52,6 @@ class ServerSettings(context: Context) {
         const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
         const val KEY_TAILNET_ENABLED = "tailnet_enabled"
         const val KEY_PROXY_PORT = "proxy_port"
+        const val KEY_BIOMETRIC = "biometric_enabled"
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -108,6 +109,9 @@ fun AurralWebScreen(
     onTokenLost: () -> Unit = {},
     /** A saved session exists and the phone can check a fingerprint. */
     canUnlock: Boolean = false,
+    biometricsAvailable: Boolean = true,
+    biometricAllowed: Boolean = true,
+    onBiometricChanged: (Boolean) -> Unit = {},
     /** Asks for the fingerprint so the saved session can be applied. */
     onUnlockRequested: () -> Unit = {},
     /** After a successful sign-in: the login that produced the token. */
@@ -209,7 +213,18 @@ fun AurralWebScreen(
         AlertDialog(
             onDismissRequest = { showRootMenu = false },
             title = { Text("Aurral") },
-            text = { Text("Change the server address, what is kept offline, or leave the app.") },
+            text = {
+                Column {
+                    Text("Change the server address, what is kept offline, or leave the app.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = biometricAllowed,
+                            onCheckedChange = onBiometricChanged,
+                        )
+                        Text(if (biometricsAvailable) "Allow fingerprint sign-in" else "Fingerprint not available on this device")
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showRootMenu = false

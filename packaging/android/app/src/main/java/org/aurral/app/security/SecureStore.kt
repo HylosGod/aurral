@@ -77,11 +77,15 @@ class SecureStore(context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * Replaces the saved login completely: there is exactly one slot, and it
+     * is cleared before the new value is written - an old login can never
+     * survive a new one.
+     */
     fun rememberLogin(username: String, password: String) {
         if (username.isBlank() || password.isBlank()) return
-        prefs.edit()
-            .putString(loginKey, JSONObject().put("username", username).put("password", password).toString())
-            .apply()
+        val value = JSONObject().put("username", username).put("password", password).toString()
+        prefs.edit().remove(loginKey).putString(loginKey, value).commit()
     }
 
     fun forgetLogin() {
