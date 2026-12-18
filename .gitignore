@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+captures/
+.kotlin/
+app/libs/*.aar
+app/libs/*.jar
+tailnet/tsnet-sources.jar
+keystore.properties
+*.jks
+*.keystore
