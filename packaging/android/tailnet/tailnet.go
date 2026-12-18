@@ -130,7 +130,7 @@ func hasNodeState(stateDir string) bool {
 // authKey is a Tailscale auth key (tskey-auth-...). Pass "" after a first
 // successful join: the identity in stateDir is reused.
 // stateDir keeps the node identity between launches (the app's files dir).
-func Start(hostname string, authKey string, target string, stateDir string) (*Proxy, error) {
+func Start(hostname string, authKey string, target string, stateDir string, preferredPort int) (*Proxy, error) {
 	ResetLogs()
 	if strings.TrimSpace(hostname) == "" {
 		hostname = "aurral-android"
@@ -174,10 +174,19 @@ func Start(hostname string, authKey string, target string, stateDir string) (*Pr
 	}
 	record("tailnet joined")
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	// A stable port keeps the WebView origin stable, so its local storage
+	// (session, app mirror) survives restarts. Fall back to any free port.
+	var listener net.Listener
+	var err2 error
+	if preferredPort > 0 {
+		listener, err2 = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
+	}
+	if listener == nil {
+		listener, err2 = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err2 != nil {
 		server.Close()
-		return nil, err
+		return nil, err2
 	}
 	proxy := &Proxy{server: server, listener: listener}
 	proxy.wg.Add(1)

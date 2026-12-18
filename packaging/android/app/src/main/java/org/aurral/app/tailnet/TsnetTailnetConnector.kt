@@ -29,7 +29,9 @@ class TsnetTailnetConnector(
             // Android denies netlink; hand tsnet the real local addresses.
             Tailnet.setLocalAddresses(localAddresses())
             // An empty key reuses the identity saved by the first join.
-            Tailnet.start("aurral-android", authKey, target, stateDir)
+            // A stable proxy port keeps the WebView origin (and with it the
+            // signed-in session and the offline mirror) across restarts.
+            Tailnet.start("aurral-android", authKey, target, stateDir, PREFERRED_PORT)
         } catch (error: Exception) {
             Log.w("AurralTailnet", "join failed: ${error.message}\n${Tailnet.logs()}")
             null
@@ -55,4 +57,9 @@ class TsnetTailnetConnector(
     }
 
     override fun localProxyBaseUrl(): String? = proxy?.localURL()
+
+    private companion object {
+        // gomobile maps the Go int parameter to a Java long.
+        const val PREFERRED_PORT = 47823L
+    }
 }
