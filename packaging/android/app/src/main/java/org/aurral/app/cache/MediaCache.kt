@@ -43,20 +43,32 @@ class MediaCache(context: Context) {
         load()
     }
 
+    private companion object {
+        // Bump when the cache key scheme changes; old files are discarded.
+        const val INDEX_VERSION = 2
+    }
+
     @Synchronized
     private fun load() {
         runCatching {
             val json = JSONObject(indexFile.readText())
-            for (key in json.keys()) {
-                val stored = json.getJSONObject(key)
-                val file = File(dir, stored.getString("file"))
+            // A key-scheme change makes old entries unreachable: start clean.
+            if (json.optInt("version") != INDEX_VERSION) {
+                dir.listFiles()?.forEach { it.delete() }
+                indexFile.delete()
+                return
+            }
+            val stored = json.optJSONObject("entries") ?: JSONObject()
+            for (key in stored.keys()) {
+                val entry = stored.getJSONObject(key)
+                val file = File(dir, entry.getString("file"))
                 if (!file.exists()) continue
                 entries[key] = Entry(
                     key,
                     file.name,
                     file.length(),
-                    stored.optLong("lastUsed"),
-                    stored.optString("contentType", "audio/mpeg"),
+                    entry.optLong("lastUsed"),
+                    entry.optString("contentType", "audio/mpeg"),
                 )
             }
         }
@@ -64,9 +76,9 @@ class MediaCache(context: Context) {
 
     @Synchronized
     private fun save() {
-        val json = JSONObject()
+        val stored = JSONObject()
         for ((key, entry) in entries) {
-            json.put(
+            stored.put(
                 key,
                 JSONObject()
                     .put("file", entry.file)
@@ -74,14 +86,28 @@ class MediaCache(context: Context) {
                     .put("contentType", entry.contentType),
             )
         }
+        val json = JSONObject().put("version", INDEX_VERSION).put("entries", stored)
         runCatching { indexFile.writeText(json.toString()) }
     }
 
-    private fun keyOf(url: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(url.toByteArray())
+    // The stream URL carries the session token; that changes on every sign-in
+    // and must not split the cache. Quality parameters still identify the file.
+    private fun keyOf(url: String): String {
+        val parsed = android.net.Uri.parse(url)
+        val stableQuery = parsed.queryParameterNames
+            .filter { it != "token" && it != "api_key" }
+            .sorted()
+            .flatMap { name ->
+                parsed.getQueryParameters(name).map { value -> "$name=$value" }
+            }
+            .joinToString("&")
+        val stable = parsed.buildUpon().clearQuery().build().toString() +
+            (if (stableQuery.isEmpty()) "" else "?$stableQuery")
+        return MessageDigest.getInstance("SHA-256")
+            .digest(stable.toByteArray())
             .joinToString("") { "%02x".format(it) }
             .take(24)
+    }
 
     private fun isAudioRequest(url: String): Boolean =
         url.contains("/api/library/stream/") ||
@@ -185,6 +211,8 @@ class MediaCache(context: Context) {
     }
 
     fun cachedBytes(): Long = entries.values.sumOf { it.size }
+
+    fun isCached(url: String): Boolean = entries.containsKey(keyOf(url))
 }
 
 /** Reads [length] bytes from [start] of a file, for partial-content responses. */

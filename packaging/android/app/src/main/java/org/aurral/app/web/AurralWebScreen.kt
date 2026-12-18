@@ -18,6 +18,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.aurral.app.cache.MediaCache
+import org.aurral.app.cache.OfflineBridge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -219,6 +220,14 @@ fun AurralWebScreen(
                         userAgentString = "$userAgentString AurralAndroid/0.1"
                     }
                     setBackgroundColor(android.graphics.Color.BLACK)
+                    // The server UI can save audio for offline replay as
+                    // window.AurralOffline (primitives only).
+                    addJavascriptInterface(
+                        OfflineBridge(mediaCache) {
+                            CookieManager.getInstance().getCookie(serverUrl)
+                        },
+                        "AurralOffline",
+                    )
                     webChromeClient = object : WebChromeClient() {
                         // Page console errors show up in logcat (and DevTools).
                         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
