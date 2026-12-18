@@ -103,6 +103,11 @@ options, all supported by the same APK:
 3. **A regular domain:** if the server is reachable at
    `https://music.example.com` (reverse proxy or Funnel), no tailnet is
    needed at all - just enter the address.
+4. **Aurral Connect (paid, official):** the server can get its own public
+   address (`https://your-name.aurral.dev`) from Settings > Connect - a
+   14-day trial, then $5/month or $50/year. Enter that address in the app;
+   no tailnet, no key. It is a service of the original Aurral developers and
+   none of that money goes to this app's author.
 
 On a stock server the account itself is also created by an admin (there is
 no self-registration request form). The app itself only needs a reachable

@@ -239,6 +239,15 @@ Then open the app and fill in the first screen:
 - `100.64.0.10:3001` (the tailnet address from Part 3)
 - `aurral-server.example.ts.net` (the name Tailscale gives it)
 - `192.168.1.50:3001` (when the phone is on the same Wi-Fi)
+- `https://your-name.aurral.dev` (Aurral Connect - see below)
+
+> **Aurral Connect (paid, optional)**: your server can get its own public
+> address without any tailnet or router setup - Settings > Connect on the
+> server offers a 14-day free trial, then $5/month or $50/year. Enter that
+> address in the app and it just works. It is run by the original Aurral
+> developers; this app's author receives none of that money. Use it if you
+> want the simplest possible setup, or use the tailnet above if you prefer
+> not to pay.
 
 **Tailnet auth key** - optional:
 - **5a. Fork server:** leave it empty, tap **Request tailnet access
