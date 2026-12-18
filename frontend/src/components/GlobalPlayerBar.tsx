@@ -1708,8 +1708,6 @@ function canAddTrackToLibrary(meta: ReturnType<typeof buildTrackMeta>, hasAddPer
 function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBarProps) {
   const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
   const audio = useAudioQueue();
-  // Lets the native shell drive the player and mirror it in the media controls.
-  useNativePlayerBridge();
   const { currentTrack, playbackError, isActive, isPlaying, isLoading, isStarting, duration } =
     audio;
   const sharePlain = useShareAction();
@@ -1717,6 +1715,10 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const startRadio = useStartRadio();
   const { addToast } = useToast();
   const favorite = usePlayerFavorite(isActive ? currentTrack : null);
+  // Lets the native shell drive the player and mirror it in the media controls.
+  useNativePlayerBridge({
+    favorite: { active: favorite?.active, pending: favorite?.pending, toggle: favorite?.toggle },
+  });
   const { hasPermission } = useAuth();
   const { lounge, startLounge } = useLounge();
   const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();

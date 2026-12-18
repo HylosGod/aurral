@@ -7,35 +7,49 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import androidx.core.app.NotificationCompat
-import androidx.media.app.NotificationCompat.MediaStyle
-import androidx.media.session.MediaButtonReceiver
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+import androidx.media.session.MediaButtonReceiver
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.aurral.app.MainActivity
 import org.aurral.app.R
-import org.aurral.app.notify.ApprovalNotifier
 
 /**
  * Media foreground service: keeps the process (and the WebView playing audio)
  * alive in the background and gives Android the media session behind the
- * notification and lock-screen controls. Playback itself stays in the WebView;
- * this service only mirrors it and forwards the buttons.
+ * notification, the lock-screen controls and the album artwork. Playback
+ * itself stays in the WebView; this service only mirrors it and forwards the
+ * buttons, including the like (heart) action.
  */
 class PlaybackService : Service() {
     private var session: MediaSessionCompat? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastState: State = State()
+    private var artworkSourceUrl: String = ""
+    private var artwork: Bitmap? = null
 
     data class State(
         val title: String = "",
         val artist: String = "",
         val album: String = "",
+        val artworkUrl: String = "",
         val playing: Boolean = false,
+        val liked: Boolean = false,
         val positionMs: Long = 0,
         val durationMs: Long = 0,
     )
@@ -46,11 +60,21 @@ class PlaybackService : Service() {
         val mediaSession = MediaSessionCompat(this, "AurralPlayback").apply {
             setCallback(
                 object : MediaSessionCompat.Callback() {
-                    override fun onPlay() { PlaybackController.toggle() }
-                    override fun onPause() { PlaybackController.toggle() }
-                    override fun onSkipToNext() { PlaybackController.next() }
-                    override fun onSkipToPrevious() { PlaybackController.previous() }
-                    override fun onSeekTo(pos: Long) { PlaybackController.seekToMs(pos) }
+                    override fun onPlay() {
+                        PlaybackController.toggle()
+                    }
+                    override fun onPause() {
+                        PlaybackController.toggle()
+                    }
+                    override fun onSkipToNext() {
+                        PlaybackController.next()
+                    }
+                    override fun onSkipToPrevious() {
+                        PlaybackController.previous()
+                    }
+                    override fun onSeekTo(pos: Long) {
+                        PlaybackController.seekToMs(pos)
+                    }
                     override fun onStop() {
                         // The web player owns the queue; stop only the mirror.
                         stopSelf()
@@ -70,12 +94,15 @@ class PlaybackService : Service() {
             ACTION_PLAY, ACTION_PAUSE -> PlaybackController.toggle()
             ACTION_NEXT -> PlaybackController.next()
             ACTION_PREVIOUS -> PlaybackController.previous()
+            ACTION_LIKE -> PlaybackController.toggleLike()
             ACTION_UPDATE -> {
                 lastState = State(
                     title = intent.getStringExtra(EXTRA_TITLE) ?: "",
                     artist = intent.getStringExtra(EXTRA_ARTIST) ?: "",
                     album = intent.getStringExtra(EXTRA_ALBUM) ?: "",
+                    artworkUrl = intent.getStringExtra(EXTRA_ARTWORK) ?: "",
                     playing = intent.getBooleanExtra(EXTRA_PLAYING, false),
+                    liked = intent.getBooleanExtra(EXTRA_LIKED, false),
                     positionMs = intent.getLongExtra(EXTRA_POSITION, 0),
                     durationMs = intent.getLongExtra(EXTRA_DURATION, 0),
                 )
@@ -97,14 +124,14 @@ class PlaybackService : Service() {
     }
 
     private fun updateSession(state: State) {
-        session?.setMetadata(
-            MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, state.album)
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs)
-                .build(),
-        )
+        val metadata = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, state.album)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs)
+            .apply { artworkFor(state.artworkUrl)?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) } }
+            .build()
+        session?.setMetadata(metadata)
         session?.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(
@@ -125,6 +152,48 @@ class PlaybackService : Service() {
         )
     }
 
+    /** Cached artwork for this URL; loads it in the background once. */
+    private fun artworkFor(url: String): Bitmap? {
+        val wanted = url.trim()
+        if (wanted.isEmpty()) return null
+        if (wanted == artworkSourceUrl) return artwork
+        artworkSourceUrl = wanted
+        artwork = null
+        scope.launch {
+            val loaded = runCatching {
+                val connection = (URL(wanted).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                try {
+                    connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrNull()
+            val scaled = loaded?.let { bitmap ->
+                val longest = maxOf(bitmap.width, bitmap.height)
+                val max = 512
+                if (longest <= max) bitmap
+                else {
+                    val factor = max.toFloat() / longest
+                    Bitmap.createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * factor).toInt().coerceAtLeast(1),
+                        (bitmap.height * factor).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                }
+            }
+            if (artworkSourceUrl == wanted && scaled != null) {
+                artwork = scaled
+                updateSession(lastState)
+                startForeground(NOTIFICATION_ID, buildNotification(lastState))
+            }
+        }
+        return null
+    }
+
     private fun buildNotification(state: State): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -134,24 +203,37 @@ class PlaybackService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val previous = actionIntent(ACTION_PREVIOUS, R.drawable.ic_stat_aurral, "Previous")
-        val toggle = actionIntent(
-            if (state.playing) ACTION_PAUSE else ACTION_PLAY,
-            if (state.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-            if (state.playing) "Pause" else "Play",
-        )
-        val next = actionIntent(ACTION_NEXT, R.drawable.ic_stat_aurral, "Next")
+        val previous = actionIntent(ACTION_PREVIOUS)
+        val toggle = actionIntent(if (state.playing) ACTION_PAUSE else ACTION_PLAY)
+        val next = actionIntent(ACTION_NEXT)
+        val like = actionIntent(ACTION_LIKE)
+        val subtitle = listOf(state.artist, state.album).filter { it.isNotBlank() }.joinToString(" · ")
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_aurral)
             .setContentTitle(state.title)
-            .setContentText(listOf(state.artist, state.album).filter { it.isNotBlank() }.joinToString(" · "))
+            .setContentText(subtitle)
+            .setLargeIcon(artwork)
             .setContentIntent(open)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(state.playing)
             .setOnlyAlertOnce(true)
-            .addAction(0, "Previous", previous)
-            .addAction(0, if (state.playing) "Pause" else "Play", toggle)
-            .addAction(0, "Next", next)
+            .addAction(
+                R.drawable.ic_stat_aurral,
+                "Previous",
+                previous,
+            )
+            .addAction(
+                if (state.playing) android.R.drawable.ic_media_pause
+                else android.R.drawable.ic_media_play,
+                if (state.playing) "Pause" else "Play",
+                toggle,
+            )
+            .addAction(R.drawable.ic_stat_aurral, "Next", next)
+            .addAction(
+                if (state.liked) R.drawable.ic_heart else R.drawable.ic_heart_outline,
+                if (state.liked) "Unlike" else "Like",
+                like,
+            )
             .setStyle(
                 MediaStyle()
                     .setMediaSession(session?.sessionToken)
@@ -160,7 +242,7 @@ class PlaybackService : Service() {
             .build()
     }
 
-    private fun actionIntent(action: String, icon: Int, title: String): PendingIntent =
+    private fun actionIntent(action: String): PendingIntent =
         PendingIntent.getService(
             this,
             action.hashCode(),
@@ -182,6 +264,7 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        scope.cancel()
         wakeLock?.takeIf { it.isHeld }?.release()
         session?.isActive = false
         session?.release()
@@ -197,11 +280,14 @@ class PlaybackService : Service() {
         private const val ACTION_PAUSE = "org.aurral.app.playback.PAUSE"
         private const val ACTION_NEXT = "org.aurral.app.playback.NEXT"
         private const val ACTION_PREVIOUS = "org.aurral.app.playback.PREVIOUS"
+        private const val ACTION_LIKE = "org.aurral.app.playback.LIKE"
         private const val ACTION_STOP = "org.aurral.app.playback.STOP"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_ARTIST = "artist"
         private const val EXTRA_ALBUM = "album"
+        private const val EXTRA_ARTWORK = "artwork"
         private const val EXTRA_PLAYING = "playing"
+        private const val EXTRA_LIKED = "liked"
         private const val EXTRA_POSITION = "position"
         private const val EXTRA_DURATION = "duration"
 
@@ -212,7 +298,9 @@ class PlaybackService : Service() {
                 putExtra(EXTRA_TITLE, state.title)
                 putExtra(EXTRA_ARTIST, state.artist)
                 putExtra(EXTRA_ALBUM, state.album)
+                putExtra(EXTRA_ARTWORK, state.artworkUrl)
                 putExtra(EXTRA_PLAYING, state.playing)
+                putExtra(EXTRA_LIKED, state.liked)
                 putExtra(EXTRA_POSITION, state.positionMs)
                 putExtra(EXTRA_DURATION, state.durationMs)
             }

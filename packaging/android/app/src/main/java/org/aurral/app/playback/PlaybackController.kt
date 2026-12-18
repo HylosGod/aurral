@@ -36,4 +36,7 @@ object PlaybackController {
         evaluate(
             "window.__aurralNativePlayer && window.__aurralNativePlayer.seek(${positionMs / 1000.0});",
         )
+
+    fun toggleLike() =
+        evaluate("window.__aurralNativePlayer && window.__aurralNativePlayer.toggleLike();")
 }
