@@ -41,6 +41,9 @@ automatically - both the stock and the forked server.
   drop the AAR into `app/libs`, and provide a `TailnetConnector` that starts it
   (auth key or one-time login).
 
+  Full setup guide (Tailscale side, both server modes, template code,
+  troubleshooting): [`TAILNET.md`](TAILNET.md).
+
   The Go module for that is in `tailnet/`:
   ```sh
   cd tailnet
