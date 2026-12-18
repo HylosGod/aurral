@@ -121,7 +121,6 @@ fun AurralWebScreen(
     var loading by remember { mutableStateOf(true) }
     // The last token handed to the page: a new unlock injects again.
     var lastInjectedToken by remember { mutableStateOf<String?>(null) }
-    var lastInjectedLogin by remember { mutableStateOf<String?>(null) }
     // The server's sign-in form is showing: offer the fingerprint shortcut.
     var onSignInPage by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -143,8 +142,6 @@ fun AurralWebScreen(
     LaunchedEffect(injectLogin, webView) {
         val view = webView ?: return@LaunchedEffect
         val login = injectLogin ?: return@LaunchedEffect
-        if (login == lastInjectedLogin) return@LaunchedEffect
-        lastInjectedLogin = login
         val parsed = runCatching { JSONObject(login) }.getOrNull() ?: return@LaunchedEffect
         val quotedUser = JSONObject.quote(parsed.optString("username"))
         val quotedPass = JSONObject.quote(parsed.optString("password"))
