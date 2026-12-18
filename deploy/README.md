@@ -1,9 +1,16 @@
-# Aurral fork - bundled deployment
+# Aurral fork - bundled server package
 
-One compose file that brings up the Aurral fork with everything it can
-pre-wire, and leaves each person to plug in only their own accounts. The
-Android app (`packaging/android/`) is a separate artifact that points back at
-this server - install it, type the server's address, done.
+**Terminology**: in all of this code, "the fork" means the *server* build in
+this repository (the Aurral fork). The Android app is a separate client
+artifact that points back at the fork - it can connect to any Aurral server,
+including the fork.
+
+Two artifacts ship from this repository:
+
+| Artifact | Where | What |
+|---|---|---|
+| Server package | `deploy/` (+ the root `Dockerfile`) | The Aurral fork with everything that can be pre-wired: Beets, Soulseek (managed slskd), optional Deezer/Tidal/Usenet clients. |
+| Android app | `packaging/android/` | Native shell for the server UI; the APK points back at the fork (`github.com/HylosGod/aurral`). |
 
 ## Quick start
 
@@ -13,9 +20,13 @@ cp .env.example .env          # adjust MUSIC_DIR and the ports
 docker compose up -d         # or: podman compose up -d
 ```
 
-Open http://localhost:3001, finish onboarding, then connect the phone app
-(see below). Optional services start only when you ask for them:
+Open http://localhost:3001, finish onboarding, then connect the phone app.
+Optional services start only when you ask for them:
 `docker compose --profile deemix up -d`, `--profile tidal`, `--profile usenet`.
+
+Platform guides: [`platforms/fedora.md`](platforms/fedora.md),
+[`platforms/debian.md`](platforms/debian.md),
+[`platforms/macos.md`](platforms/macos.md).
 
 The image is built from this repository:
 
@@ -24,49 +35,42 @@ cd ..                        # repository root
 podman build -t localhost/aurral-fork:latest .
 ```
 
+## What the package contains
+
+```
+deploy/
+├── docker-compose.yml          core (aurral + beets) and optional profiles
+├── docker-compose.host.yml     Linux overlay for host networking
+├── .env.example                every path/port/identity setting
+├── beetsd/beetsd.sh            the live Beets worker (import, gap-fill, upkeep)
+├── beets-config/config.yaml.example   beets settings without any secrets
+└── platforms/                  Fedora, Debian/Ubuntu, macOS notes
+```
+
 ## What is pre-wired for you
 
 | Piece | State out of the box |
 |---|---|
-| Metadata providers | Deezer (keyless), Cover Art Archive, lyrics (LRCLIB), MusicBrainz. All lookups fan out across every enabled provider. |
+| Metadata providers | Deezer (keyless), Cover Art Archive, lyrics (LRCLIB), MusicBrainz. Lookups fan out across every enabled provider. |
 | Beets | Runs as a live worker container; Aurral reads the same library.db. |
-| Soulseek (slskd) | Supervised inside the Aurral container (`AURRAL_DESKTOP=1`) - no extra container. |
-| Android app | Renders this server's UI; all server features appear automatically. |
+| Soulseek (slskd) | Supervised inside the Aurral container (`AURRAL_DESKTOP=1`). |
+| Android app | Renders the server UI; every server feature appears automatically. |
 
 ## What each person must supply
 
-Nothing below can be shipped in a public package - they are personal accounts
-or secrets.
+These are personal accounts or secrets - they can never be shipped.
 
 | Service | What you need | Where it goes |
 |---|---|---|
-| Discogs | Personal access token | Settings > Metadata Providers > Discogs |
-| AcoustID | Application API key (free) | Settings > Metadata Providers > AcoustID |
-| Spotify | Client ID + secret (optional) | Settings > Metadata Providers > Spotify |
-| Last.fm | API key (optional) | Settings > Metadata Providers > Last.fm |
+| Discogs | Personal access token | Settings > Metadata Providers |
+| AcoustID | Application API key (free) | Settings > Metadata Providers |
+| Spotify | Client ID + secret (optional) | Settings > Metadata Providers |
+| Last.fm | API key (optional) | Settings > Metadata Providers |
 | qBittorrent | Web UI URL + username/password | Settings > Downloads |
-| Deezer downloads | Deezer ARL (browser cookie) | deemix web UI on :6595 |
-| Tidal downloads | Tidal token | tidarr web UI on :8484 |
-| Usenet | Provider/server + indexer accounts | Settings > Downloads, NZBGet UI |
-| Tailscale (optional) | Your own tailnet login | system Tailscale, or embedded tsnet when available |
+| Deezer downloads | Deezer ARL (browser cookie) | deemix web UI (:6595) |
+| Tidal downloads | Tidal token | tidarr web UI (:8484) |
+| Usenet | Provider + indexer accounts | Settings > Downloads, NZBGet UI |
+| Tailscale (optional) | Your own tailnet login | system Tailscale, or embedded tsnet later |
 
-Metadata lookups keep working without these extras: the keyless providers
-answer, and the ones needing keys stay disabled until entered.
-
-## The Android app
-
-The app is a native shell for this server, built from
-`packaging/android/` (see its `README.md` and `TECHNICAL.md`). It is an
-**unofficial client** of the Aurral fork - install it, enter the server
-address (tailnet, LAN or domain), sign in on the server's own page.
-Account requests from the app are approved by an admin under
-Settings > Users.
-
-## Notes
-
-- Host networking is used so local qBittorrent/Plex stay reachable. Behind a
-  firewall or on a remote host, switch to `ports:` in the compose file.
-- For a public address put a TLS reverse proxy in front; the app also speaks
-  plain HTTP on a private/tailnet address so a fresh install works.
-- The Android app project lives in this same repository so the code that is
-  shipped is the code that is published.
+Without them the server still runs: the keyless providers answer and the
+features needing keys stay disabled until entered in the app.

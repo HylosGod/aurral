@@ -5,7 +5,12 @@
 A native Android shell for an Aurral server. It is not a separate music
 service and it ships no content: it connects to one Aurral server (yours, a
 friend's, or any instance you have an account on) and presents that server's
-own web UI inside a chromeless native app. Every feature the server has -
+own web UI inside a chromeless native app.
+
+**Terminology**: "the fork" in this codebase means the *server* build from
+this repository (the Aurral fork). The APK is a separate client artifact: it
+points back at the fork (`github.com/HylosGod/aurral`) but works with any
+Aurral server. Every feature the server has -
 library, discovery, playlists, downloads, settings, the fork's extra metadata
 providers - appears in the app automatically, because the UI comes from the
 server.

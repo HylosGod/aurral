@@ -1,19 +1,23 @@
-# Aurral fork - one bundled stack.
+# Aurral fork - one bundled server package.
 #
-# Core: the Aurral server (built from this repository) plus Beets.
-# Optional download clients and indexers sit behind profiles - start only the
-# ones you have accounts for:
+# Core: the Aurral server (built from this repository) plus the Beets worker.
+# Optional clients sit behind profiles - start only the ones you have
+# accounts for:
 #
 #   docker compose up -d                          # Aurral + Beets
 #   docker compose --profile deemix up -d          # + Deezer downloader
 #   docker compose --profile tidal up -d           # + Tidarr
 #   docker compose --profile usenet up -d          # + NZBGet / SABnzbd
 #
-# slskd (Soulseek) is supervised by Aurral itself in this image
-# (AURRAL_DESKTOP=1) - no separate container. qBittorrent stays external: point
-# Aurral's download settings at its Web UI.
+# Linux hosts that need host networking (local qBittorrent/Plex) add:
+#   docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
 #
-# Copy .env.example to .env and adjust the paths first.
+# slskd (Soulseek) is supervised by Aurral itself in this image
+# (AURRAL_DESKTOP=1) - no separate container. qBittorrent stays external:
+# point Aurral's download settings at its Web UI.
+#
+# Copy .env.example to .env and adjust the paths first. Platform notes:
+# platforms/fedora.md, platforms/debian.md, platforms/macos.md.
 
 name: aurral-stack
 
@@ -31,15 +35,10 @@ services:
     pull_policy: never
     container_name: aurral
     restart: unless-stopped
-    # Host networking keeps qBittorrent, Plex and other local services on
-    # 127.0.0.1 reachable. On a purely remote setup you can switch to
-    # ports: ["${AURRAL_PORT:-3001}:3001"] instead.
-    network_mode: host
+    ports:
+      - "${AURRAL_PORT:-3001}:3001"
     environment:
       <<: *common-env
-      # Rootless podman maps container root to the invoking host user.
-      - PUID=${PUID:-0}
-      - PGID=${PGID:-0}
       # Lets the fork supervise slskd inside this container.
       - AURRAL_DESKTOP=1
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
@@ -58,7 +57,6 @@ services:
     pull_policy: never
     container_name: beets
     restart: unless-stopped
-    network_mode: pasta
     entrypoint: ["/bin/bash", "/beetsd/beetsd.sh"]
     environment:
       <<: *common-env
@@ -75,7 +73,6 @@ services:
     container_name: deemix
     restart: unless-stopped
     profiles: ["deemix"]
-    network_mode: pasta
     environment:
       - DEEMIX_SINGLE_USER=true
       - TZ=${TZ:-Etc/UTC}

@@ -1,0 +1,10 @@
+# Linux overlay: host networking for the Aurral server so it reaches local
+# qBittorrent, Plex and friends on 127.0.0.1 without firewall gaps.
+# Requires a compose that understands !reset (Docker Compose v2.24+).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
+
+services:
+  aurral:
+    network_mode: host
+    ports: !reset []
