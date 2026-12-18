@@ -41,6 +41,18 @@ automatically - both the stock and the forked server.
   drop the AAR into `app/libs`, and provide a `TailnetConnector` that starts it
   (auth key or one-time login).
 
+  The Go module for that is in `tailnet/`:
+  ```sh
+  cd tailnet
+  go mod tidy
+  gomobile bind -target=android -androidapi 26 -o ../app/libs/tsnet.aar ./...
+  ```
+  It starts tsnet with an auth key and serves a loopback TCP proxy to the
+  server, because a WebView cannot use a VPN directly: the app loads
+  `http://127.0.0.1:<port>` and every connection is dialed through the
+  tailnet. Only this app's traffic rides the tailnet - no system VPN, no
+  second app.
+
 ## Build
 
 Requires Android Studio (or an Android SDK + JDK 17). There is no Gradle wrapper

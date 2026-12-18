@@ -6,3 +6,6 @@ local.properties
 *.aab
 captures/
 .kotlin/
+app/libs/*.aar
+app/libs/*.jar
+tailnet/tsnet-sources.jar

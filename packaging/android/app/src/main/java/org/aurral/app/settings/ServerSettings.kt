@@ -14,7 +14,18 @@ class ServerSettings(context: Context) {
             }.apply()
         }
 
+    /** One-time Tailscale auth key for the embedded tailnet (never shown again). */
+    var tailnetAuthKey: String?
+        get() = prefs.getString(KEY_TAILNET_AUTH_KEY, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) remove(KEY_TAILNET_AUTH_KEY)
+                else putString(KEY_TAILNET_AUTH_KEY, value)
+            }.apply()
+        }
+
     private companion object {
         const val KEY_SERVER_URL = "server_url"
+        const val KEY_TAILNET_AUTH_KEY = "tailnet_auth_key"
     }
 }

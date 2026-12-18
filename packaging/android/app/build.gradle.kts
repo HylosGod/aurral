@@ -60,6 +60,6 @@ dependencies {
     // implementation("com.squareup.retrofit2:retrofit:2.11.0")
     // implementation("com.squareup.retrofit2:converter-gson:2.11.0")
 
-    // Tailnet (tsnet via gomobile) - DISABLED until the AAR is built.
-    // implementation(files("libs/tsnet.aar"))
+    // Tailnet (tsnet via gomobile), built from tailnet/ with `gomobile bind`.
+    implementation(files("libs/tsnet.aar"))
 }

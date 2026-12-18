@@ -5,20 +5,31 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import org.aurral.app.connect.ConnectScreen
 import org.aurral.app.notify.ApprovalNotifier
 import org.aurral.app.settings.ServerSettings
+import org.aurral.app.tailnet.TsnetTailnetConnector
 import org.aurral.app.web.AurralWebScreen
 
 private val AurralColors = darkColorScheme(
@@ -42,6 +53,41 @@ fun AurralApp(requestedPath: String? = null) {
     val context = LocalContext.current
     val settings = remember { ServerSettings(context) }
     var serverUrl by remember { mutableStateOf(settings.serverUrl) }
+    var tailnetKey by remember { mutableStateOf(settings.tailnetAuthKey) }
+    // What the WebView loads: the loopback proxy when the tailnet is embedded,
+    // otherwise the server address itself.
+    var effectiveUrl by remember { mutableStateOf<String?>(null) }
+    var joiningTailnet by remember { mutableStateOf(false) }
+    var tailnetFailed by remember { mutableStateOf(false) }
+    val connector = remember(serverUrl, tailnetKey) {
+        val target = serverUrl
+        val key = tailnetKey
+        if (target != null && !key.isNullOrBlank()) TsnetTailnetConnector(context, key, target)
+        else null
+    }
+
+    LaunchedEffect(serverUrl, tailnetKey, connector) {
+        val target = serverUrl
+        if (target == null) {
+            effectiveUrl = null
+            return@LaunchedEffect
+        }
+        val active = connector
+        if (active == null) {
+            effectiveUrl = target
+            tailnetFailed = false
+            return@LaunchedEffect
+        }
+        joiningTailnet = true
+        val started = active.start()
+        joiningTailnet = false
+        tailnetFailed = !started
+        effectiveUrl = active.localProxyBaseUrl() ?: target
+    }
+    DisposableEffect(connector) {
+        onDispose { connector?.stop() }
+    }
+
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -65,19 +111,35 @@ fun AurralApp(requestedPath: String? = null) {
     }
 
     AurralTheme {
-        val current = serverUrl
-        if (current == null) {
-            ConnectScreen(initial = null) { url ->
+        val current = effectiveUrl
+        when {
+            serverUrl == null -> ConnectScreen(initial = null) { url, key ->
                 settings.serverUrl = url
+                settings.tailnetAuthKey = key
                 serverUrl = url
+                tailnetKey = key
             }
-        } else {
-            AurralWebScreen(
+            current == null -> Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator()
+                Text(
+                    if (joiningTailnet) "Joining the tailnet…" else "Connecting…",
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+            }
+            else -> AurralWebScreen(
                 serverUrl = current,
                 openPath = requestedPath,
                 onDisconnect = {
+                    connector?.stop()
                     settings.serverUrl = null
+                    settings.tailnetAuthKey = null
                     serverUrl = null
+                    tailnetKey = null
+                    effectiveUrl = null
                 },
             )
         }

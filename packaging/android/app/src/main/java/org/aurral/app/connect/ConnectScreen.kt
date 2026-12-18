@@ -31,8 +31,9 @@ import kotlinx.coroutines.withContext
  * LAN IP, subdomain or personal domain, then confirms the server answers.
  */
 @Composable
-fun ConnectScreen(initial: String?, onConnected: (String) -> Unit) {
+fun ConnectScreen(initial: String?, onConnected: (String, String?) -> Unit) {
     var address by remember { mutableStateOf(initial.orEmpty()) }
+    var tailnetKey by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -42,14 +43,20 @@ fun ConnectScreen(initial: String?, onConnected: (String) -> Unit) {
             error = "Enter the server address"
             return
         }
+        // With an auth key the app joins the tailnet itself, so a tailnet
+        // address is not reachable from here yet - the WebView proves it.
+        if (tailnetKey.isNotBlank()) {
+            onConnected(normalized, tailnetKey.trim())
+            return
+        }
         busy = true
         error = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { ServerAddress.probe(normalized) }
             busy = false
-            result.onSuccess(onConnected).onFailure { failure ->
-                error = failure.message ?: "Could not reach the server"
-            }
+            result
+                .onSuccess { url -> onConnected(url, null) }
+                .onFailure { failure -> error = failure.message ?: "Could not reach the server" }
         }
     }
 
@@ -76,6 +83,24 @@ fun ConnectScreen(initial: String?, onConnected: (String) -> Unit) {
                 imeAction = ImeAction.Go,
             ),
             enabled = !busy,
+        )
+        OutlinedTextField(
+            value = tailnetKey,
+            onValueChange = { tailnetKey = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            singleLine = true,
+            label = { Text("Tailnet auth key (optional)") },
+            placeholder = { Text("tskey-auth-…") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Go,
+            ),
+            enabled = !busy,
+        )
+        Text(
+            "Only needed to reach a tailnet address without the Tailscale app.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         )
         if (error != null) {
             Text(
