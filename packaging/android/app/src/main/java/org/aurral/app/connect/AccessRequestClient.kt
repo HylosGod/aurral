@@ -35,6 +35,12 @@ object AccessRequestClient {
             else connection.errorStream
             val text = stream?.bufferedReader()?.readText().orEmpty()
             val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+            if (connection.responseCode == 404) {
+                // A stock server has no fork access-request endpoints.
+                throw IllegalStateException(
+                    "This server doesn't support access requests - ask the admin for a tailnet key, or use the Tailscale app",
+                )
+            }
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException(
                     json.optString("error").ifBlank { "The server answered HTTP ${connection.responseCode}" },

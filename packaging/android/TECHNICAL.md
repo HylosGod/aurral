@@ -113,6 +113,26 @@ the need for a separate Tailscale app, build Tailscale's `tsnet` (Go) with
 gomobile, add the AAR to `app/libs`, and implement a connector that starts it -
 only the app's own traffic would go over the tailnet, no system VPN.
 
+## Tailnet access and account requests (app side)
+
+- **Ask instead of typing a key**: the connect screen offers "Request tailnet
+  access instead". The app posts to the server's public
+  `/api/fork/access-requests` endpoint (optional email and note, device name)
+  and polls the returned one-time token every 5 seconds.
+- **On approval** the server hands back `{tailnetAddress, authKey}` exactly
+  once. The app saves the address, starts the embedded tsnet with the key,
+  deletes the key as soon as the join succeeds, and keeps `tailnet_enabled`
+  so later launches reconnect from the saved node identity.
+- **Manual path**: an auth key pasted into the connect screen works on any
+  server, fork or stock.
+- **Account requests**: the sign-in page's "Request one" form. With a fork
+  server the admin can auto-approve requests coming from the tailnet; the
+  account still uses the server's normal approval everywhere else.
+- **Stock servers**: the app connects and plays like any Aurral client. The
+  access-request flow is fork-only; a 404 is reported as "This server
+  doesn't support access requests - ask the admin for a tailnet key, or use
+  the Tailscale app", and everything else keeps working.
+
 ## What is in it
 
 ```

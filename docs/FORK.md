@@ -382,3 +382,88 @@ stripping. Tests: `.tests/fork/`.
 3. Per-track provider cascade for unmatched tracks (registry + `lookupTrack` exist; the cascade runner and review list are not built), which would also fill `fork_tracks` explicit flags for clean detection.
 4. Use version type in download/release selection; per-artist/genre version type UI.
 5. Run the path fix on a copy of the live database first, then live, when the user says so.
+
+## Tailnet access and account requests for the Android app (built Dec 18, 2026)
+
+### What it is
+
+The Android app (`packaging/android/`, its own repository) can reach the fork
+over a tailnet that is embedded in the app itself: Tailscale's userspace
+library (`tsnet`) runs inside the process, so neither the Tailscale app nor a
+system VPN is required. This section describes the server half: joining
+people to the tailnet without hand-made keys, and letting them request an
+account from the device.
+
+### How the key automation works
+
+1. A visitor enters a server address in the app and taps **Request tailnet
+   access** (connect screen). The app calls the server's public
+   `POST /api/fork/access-requests` with an optional email, note and device
+   name, and receives a one-time poll token.
+2. Every active admin gets an inbox item linking to Settings > Users.
+3. An admin approves the request (Settings > Users > Tailnet access, or
+   `POST /api/fork/access-requests/:id/approve`). The server then asks
+   Tailscale's API, with the admin's own OAuth client, for a **single-use,
+   pre-authorized, tagged auth key valid one hour**.
+4. The app polls `GET /api/fork/access-requests/:token`; on approval it
+   receives the key and the configured tailnet address **once**, joins the
+   tailnet, and deletes the key. Subsequent launches reuse the saved node
+   identity, so no key is needed again.
+5. The person opens the server and requests an account on the sign-in page
+   (see "Account requests" below).
+
+Nothing personal is compiled into the APK: the server address, OAuth client,
+tailnet name and tag are all settings of whichever server the app connects
+to.
+
+### Server setup (one time, per server)
+
+- Tailscale admin console: create a **tag** (default `tag:aurral-client`) and
+  an ACL granting that tag only the server's port (for example
+  `tag:aurral-client -> tag:server:3001`). Keys can then never reach other
+  services on the tailnet.
+- Create an **OAuth client** with the `devices:core` write scope.
+- In Settings > Users > **Tailnet access**: paste the client ID and secret
+  (the secret is encrypted at rest and only ever shown as "Saved"), the
+  tailnet name for the API (e.g. `example.com`), the address the app should
+  open after joining (e.g. `http://100.x.y.z:3001`), and the tag.
+- Expose the request endpoint publicly (Tailscale Funnel or a reverse proxy
+  rule) - only `/api/fork/access-requests` needs to be reachable without a
+  session; everything else stays private.
+
+### Account requests
+
+Visitors can request an account from the app or sign-in page
+(`POST /api/auth/register-request`). The password is hashed on arrival; an
+admin approves or denies under Settings > Users. With **Auto-approve accounts
+from the tailnet** enabled, a request whose source address is a tailnet
+address (100.64.0.0/10 or `fd7a:115c:a1e0::/48`) creates the account
+immediately - the device was already approved to join. Requests from LAN or
+public addresses still wait for an admin. The decision uses the socket
+address, never a forwarded header.
+
+### Security model
+
+- Keys are single-use, pre-authorized, tagged, and expire after one hour.
+- The OAuth secret is stored encrypted (AES-256-GCM, the settings key).
+- The poll token is 32 random bytes; a key is handed out exactly once.
+- The app stores the joined node identity in its private files and deletes
+  the auth key as soon as the join succeeds.
+- Exposing the request endpoint does not expose the server: it only creates a
+  pending row an admin must approve.
+
+### Using it with a stock (non-fork) server
+
+The app works with any Aurral server: the address screen, sign-in, library
+and playback are served by the server itself. On a stock server the fork-only
+endpoints (`/api/fork/...`) are missing, so:
+
+- The access-request flow is unavailable; the app shows the server's answer
+  and the tailnet can still be joined with a manually supplied auth key
+  (connect screen field) or by using the system Tailscale app.
+- Auto-approval does not exist; account requests go through the server's
+  normal admin approval.
+- Everything else (the UI, the metadata the server provides) is unchanged.
+
+The fork is what adds the automated key minting, the per-address entry
+toggles and the admin panel.
