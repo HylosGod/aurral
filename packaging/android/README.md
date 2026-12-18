@@ -11,6 +11,12 @@ A native Android shell for your Aurral server. It renders the server's own UI
 with no browser chrome, so every feature the server has appears here
 automatically - both the stock and the forked server.
 
+New to any of this? Start with **[GETTING-STARTED.md](GETTING-STARTED.md)** -
+a plain-language walkthrough from zero (server, tailnet, app, account), what
+each feature does and what to do when something goes wrong. The technical
+detail is in [TECHNICAL.md](TECHNICAL.md) and the tailnet setup in
+[TAILNET.md](TAILNET.md).
+
 ## What the app does
 
 - **One address field** on first launch: a tailnet address (`100.x.y.z:3001`),
