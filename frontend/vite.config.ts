@@ -141,12 +141,10 @@ export default defineConfig(({ mode }) => {
               options: {
                 cacheName: "aurral-data",
                 networkTimeoutSeconds: 4,
-                expiration: {
-                  maxEntries: 400,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
-                  // Library pages are megabytes each; keep the mirror bounded.
-                  maxSizeBytes: 300 * 1024 * 1024,
-                },
+                // Library pages are megabytes each (~7 MB per 100 tracks), so
+                // a few dozen entries already cover normal browsing while
+                // keeping the mirror bounded.
+                expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 7 },
                 cacheableResponse: { statuses: [200] },
                 plugins: [
                   {
