@@ -9,3 +9,6 @@ captures/
 app/libs/*.aar
 app/libs/*.jar
 tailnet/tsnet-sources.jar
+keystore.properties
+*.jks
+*.keystore
