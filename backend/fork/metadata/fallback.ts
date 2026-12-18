@@ -15,7 +15,7 @@ import { recordProviderFailure, recordProviderSuccess } from "./providerHealth.t
 import type { ProviderRegistry } from "./registry.ts";
 import { artistKey, errorMessage, mergeByPriority, mergeKey } from "./registry.ts";
 import { MUSICBRAINZ_PROVIDER_ID } from "./providers/musicbrainz.ts";
-import type { ProviderAlbum, ProviderArtist } from "./types.ts";
+import type { ProviderAlbum, ProviderArtist, SourceRef } from "./types.ts";
 
 type ProviderError = { providerId: string; error: string };
 
@@ -143,6 +143,8 @@ async function catalogElsewhere(
  * fork.db, but the warm-cache shortcut is disabled for them: the MB catalogue
  * stays the authority for the normal artist flow.
  */
+const PROVIDER_CATALOG_TTL_MS = 24 * 3600 * 1000;
+
 export async function resolveProviderCatalog(
   registry: ProviderRegistry,
   {
@@ -161,7 +163,41 @@ export async function resolveProviderCatalog(
   albums: ProviderAlbum[];
   usedProviders: string[];
   errors: ProviderError[];
+  cached?: boolean;
 }> {
+  const cacheKey = mergeKey(artistName);
+  const saveRows = async (artist: ProviderArtist, albums: ProviderAlbum[]) => {
+    if (!cacheDb || albums.length === 0) {
+      const { artistForkId } = await import("./fallbackCache.ts");
+      return artistForkId(artist.name);
+    }
+    const forkId = saveCatalog(cacheDb, artist, albums, artistMbid ? "emptyCatalog" : "missingArtist");
+    // Never let this cache short-circuit resolveArtistCatalog's MB-first flow.
+    cacheDb
+      .prepare("UPDATE fork_artists SET refreshed_at = 0 WHERE fork_id = ? AND refreshed_at != 0")
+      .run(forkId);
+    return forkId;
+  };
+  if (cacheDb) {
+    const { readProviderCache } = await import("./providerCache.ts");
+    const cached = readProviderCache<ProviderAlbum[]>(cacheDb, "artistCatalog", cacheKey, {
+      ttlMs: PROVIDER_CATALOG_TTL_MS,
+    });
+    if (cached?.fresh) {
+      const artist: ProviderArtist = {
+        name: artistName,
+        mbid: artistMbid,
+        sources: cached.sources,
+      };
+      return {
+        forkId: await saveRows(artist, cached.value),
+        albums: cached.value,
+        usedProviders: [...new Set(cached.sources.map((source) => source.providerId))],
+        errors: [],
+        cached: true,
+      };
+    }
+  }
   const errors: ProviderError[] = [];
   const mbArtist: ProviderArtist = {
     name: artistName,
@@ -178,16 +214,15 @@ export async function resolveProviderCatalog(
   };
   const artist = (await findArtistElsewhere(registry, artistName, mbArtist, { signal }, errors)) ?? mbArtist;
   const { albums, usedProviders } = await catalogElsewhere(registry, artist, { signal }, errors);
-  let forkId = "";
+  const forkId = await saveRows(artist, albums);
   if (cacheDb && albums.length > 0) {
-    forkId = saveCatalog(cacheDb, artist, albums, artistMbid ? "emptyCatalog" : "missingArtist");
-    // Never let this cache short-circuit resolveArtistCatalog's MB-first flow.
-    cacheDb
-      .prepare("UPDATE fork_artists SET refreshed_at = 0 WHERE fork_id = ? AND refreshed_at != 0")
-      .run(forkId);
-  } else {
-    const { artistForkId } = await import("./fallbackCache.ts");
-    forkId = artistForkId(artist.name);
+    const { writeProviderCache } = await import("./providerCache.ts");
+    // Provenance: every provider that supplied any part of this pool.
+    const sources = new Map<string, SourceRef>();
+    for (const entry of [...artist.sources, ...albums.flatMap((album) => album.sources)]) {
+      sources.set(`${entry.providerId}:${entry.externalId}`, entry);
+    }
+    writeProviderCache(cacheDb, "artistCatalog", cacheKey, albums, [...sources.values()]);
   }
   return { forkId, albums, usedProviders, errors };
 }

@@ -33,6 +33,11 @@ type Options = {
   /** MusicBrainz release-group ID when the album has one. */
   mbid?: string | null;
   signal?: AbortSignal;
+  /**
+   * Ask only these providers (the ones already known to have the album).
+   * Null means every enabled provider.
+   */
+  onlyProviders?: string[] | null;
 };
 
 /** Words that mark an edition rather than a different album. */
@@ -212,14 +217,21 @@ const lowResolution = (url: string | null) =>
 
 export async function resolveAlbumDetails(
   registry: ProviderRegistry,
-  { artistName, albumTitle, sources = [], mbid = null, signal }: Options,
+  { artistName, albumTitle, sources = [], mbid = null, signal, onlyProviders = null }: Options,
 ): Promise<ResolvedAlbum> {
+  // Provenance first: ask the providers that already had this album, not all.
+  const exclude = onlyProviders?.length
+    ? registry
+        .active("albumLookup")
+        .map(({ provider }) => provider.id)
+        .filter((id) => !onlyProviders.includes(id))
+    : undefined;
   const outcomes = await registry.queryAll(
     "albumLookup",
     (provider, ctx) =>
       provider.lookupAlbum?.(artistName, albumTitle, ctx, { sources, mbid }) ??
       Promise.resolve(null),
-    { signal },
+    { signal, exclude },
   );
   const errors: AlbumResolutionError[] = [];
   const albums: ProviderAlbum[] = [];
@@ -456,7 +468,8 @@ export async function ensureForkAlbumDetails(
            WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`,
         )
         .all(albumForkId) as { provider_id: string; external_id: string; url: string | null }[];
-      const resolution = await resolveAlbumDetails(createProviderRegistry(), {
+      const registry = createProviderRegistry();
+      const lookup = {
         artistName: String(album.artist_name || ""),
         albumTitle: String(album.title || ""),
         mbid: album.mbid ?? null,
@@ -465,7 +478,17 @@ export async function ensureForkAlbumDetails(
           externalId: String(ref.external_id),
           url: ref.url ? String(ref.url) : null,
         })),
+      };
+      // Targeted refresh: only the providers that had it before; a forced
+      // refresh or a targeted miss falls back to asking everyone.
+      const knownProviders = [...new Set(refs.map((ref) => String(ref.provider_id)))];
+      let resolution = await resolveAlbumDetails(registry, {
+        ...lookup,
+        onlyProviders: force ? null : knownProviders,
       });
+      if (!force && resolution.album == null && knownProviders.length > 0) {
+        resolution = await resolveAlbumDetails(registry, lookup);
+      }
       // The cached rows are the lowest-priority "provider": a transient
       // provider failure must never drop previews, ISRCs or extra tracks.
       const cachedTracks = rows.map(rowToProviderTrack);

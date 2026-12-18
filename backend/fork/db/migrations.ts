@@ -245,4 +245,21 @@ export const FORK_MIGRATIONS: readonly string[] = [
   -- every provider on every request. NULL means "not resolved yet".
   ALTER TABLE fork_albums ADD COLUMN details_checked_at INTEGER;
   `,
+  // 7: one merged cache pool for provider answers, with provenance. A row is
+  // replaced in place when refreshed (never duplicated), remembers which
+  // provider refs supplied it so a re-fetch can target them, and the table is
+  // kept under a size cap by evicting the least recently used rows.
+  `
+  CREATE TABLE IF NOT EXISTS fork_provider_cache (
+    kind TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    bytes INTEGER NOT NULL DEFAULT 0,
+    fetched_at INTEGER NOT NULL,
+    last_used_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, cache_key)
+  );
+  CREATE INDEX IF NOT EXISTS fork_provider_cache_lru ON fork_provider_cache (last_used_at);
+  `,
 ];
