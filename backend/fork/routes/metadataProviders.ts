@@ -20,6 +20,7 @@ import {
 } from "../outsideIndex/store.ts";
 import { beetsDiscoveryReport, ensureBeetsDiscovery, forkRegistry } from "../service.ts";
 import forkTools from "./forkTools.ts";
+import accessRequests from "./accessRequests.ts";
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -140,6 +141,7 @@ function failure<E extends AppEnv>(c: Context<E>, error: unknown) {
 export default new Hono<AppEnv>()
   .basePath("/fork")
   .route("/", forkTools)
+  .route("/", accessRequests)
   .get("/metadata-providers", requireAuth, requireAdmin, async (c) =>
     c.json(await listProviders(), 200),
   )

@@ -1423,6 +1423,29 @@ const captureRegistrationRequestOrigin: Migration = (db) => {
   if (!has("ip_address")) db.exec("ALTER TABLE registration_requests ADD COLUMN ip_address TEXT");
 };
 
+// Access requests from the app before it can join the tailnet: a visitor asks,
+// an admin approves, the server mints a short-lived tagged tailnet key and the
+// app claims it once with its poll token.
+const addAccessRequests: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS access_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      email TEXT,
+      note TEXT,
+      device_name TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'denied', 'claimed')),
+      tailnet_key TEXT,
+      tailnet_address TEXT,
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      decided_by INTEGER,
+      claimed_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests (status, id);
+  `);
+
 // A clean replacement keeps its restrictions on the job: only explicit copies,
 // and (when the old file's origin is known) only the same provider. They must
 // survive restarts and retries, so they live in the database, not the payload.
@@ -1500,6 +1523,7 @@ export const migrations: Migration[] = [
   storeCleanReplacementRestrictions,
   addRegistrationRequests,
   captureRegistrationRequestOrigin,
+  addAccessRequests,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
