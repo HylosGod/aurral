@@ -58,50 +58,11 @@ fun AurralTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun UnlockScreen(
-    serverUrl: String,
-    error: String?,
-    biometricsAvailable: Boolean,
-    onUnlock: () -> Unit,
-    onUsePassword: () -> Unit,
-) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Aurral", style = MaterialTheme.typography.displaySmall)
-        Text(
-            "Unlock ${serverUrl.removePrefix("http://").removePrefix("https://")}",
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        if (error != null) {
-            Text(
-                error,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-        Button(
-            onClick = onUnlock,
-            enabled = biometricsAvailable,
-            modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
-        ) { Text(if (biometricsAvailable) "Unlock with fingerprint" else "No fingerprint set up") }
-        TextButton(onClick = onUsePassword) { Text("Use a password instead") }
-    }
-    }
-}
-
-@Composable
 fun AurralApp(requestedPath: String? = null) {
     val context = LocalContext.current
     val settings = remember { ServerSettings(context) }
     val secureStore = remember { SecureStore(context) }
-    val savedSessions = remember { secureStore.list() }
+    var savedSessions by remember { mutableStateOf(secureStore.list()) }
     val biometricsAvailable = remember {
         BiometricManager.from(context)
             .canAuthenticate(
@@ -118,10 +79,6 @@ fun AurralApp(requestedPath: String? = null) {
     var joiningTailnet by remember { mutableStateOf(false) }
     var tailnetFailed by remember { mutableStateOf(false) }
     var editingServer by remember { mutableStateOf(false) }
-    // Normal use just goes in with the saved session. The fingerprint screen
-    // only appears when that session has to be re-established.
-    var locked by remember { mutableStateOf(false) }
-    var unlockError by remember { mutableStateOf<String?>(null) }
     // Only set after a biometric unlock: normal launches use the WebView's
     // own session, which survives restarts.
     var injectToken by remember { mutableStateOf<String?>(null) }
@@ -187,15 +144,12 @@ fun AurralApp(requestedPath: String? = null) {
                     val session =
                         savedSessions.firstOrNull { it.serverUrl == settings.serverUrl }
                             ?: savedSessions.firstOrNull() ?: return
-                    settings.serverUrl = session.serverUrl
-                    serverUrl = session.serverUrl
+                    serverUrl = serverUrl ?: session.serverUrl
                     injectToken = session.token
-                    unlockError = null
-                    locked = false
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    unlockError = errString.toString()
+                    // A cancel is not an error worth showing; the form stays.
                 }
             },
         )
@@ -210,10 +164,6 @@ fun AurralApp(requestedPath: String? = null) {
                 .setNegativeButtonText("Use password")
                 .build(),
         )
-    }
-
-    LaunchedEffect(locked) {
-        if (locked) promptUnlock()
     }
 
     val notificationPermission = rememberLauncherForActivityResult(
@@ -241,16 +191,6 @@ fun AurralApp(requestedPath: String? = null) {
     AurralTheme {
         val current = effectiveUrl
         when {
-            locked -> UnlockScreen(
-                serverUrl = savedSessions.firstOrNull()?.serverUrl.orEmpty(),
-                error = unlockError,
-                biometricsAvailable = biometricsAvailable,
-                onUnlock = { promptUnlock() },
-                onUsePassword = {
-                    locked = false
-                    editingServer = true
-                },
-            )
             serverUrl == null || editingServer -> ConnectScreen(initial = serverUrl) { url, key ->
                 settings.serverUrl = url
                 settings.tailnetAuthKey = key
@@ -266,6 +206,7 @@ fun AurralApp(requestedPath: String? = null) {
                 CircularProgressIndicator()
                 Text(
                     if (joiningTailnet) "Joining the tailnet…" else "Connecting…",
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 16.dp),
                 )
             }
@@ -277,11 +218,7 @@ fun AurralApp(requestedPath: String? = null) {
                 // Save under the real server address, never the loopback proxy.
                 onTokenSeen = { token ->
                     secureStore.remember(settings.serverUrl ?: current, token)
-                },
-                onTokenLost = {
-                    // A hard re-login is needed: the fingerprint can stand in
-                    // for the password, with the saved session.
-                    if (savedSessions.isNotEmpty()) locked = true
+                    savedSessions = secureStore.list()
                 },
                 canUnlock = canUseBiometrics,
                 onUnlockRequested = { promptUnlock() },
