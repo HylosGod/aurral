@@ -1,0 +1,101 @@
+package org.aurral.app.connect
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * First screen: one address field. Accepts a tailnet address, MagicDNS name,
+ * LAN IP, subdomain or personal domain, then confirms the server answers.
+ */
+@Composable
+fun ConnectScreen(initial: String?, onConnected: (String) -> Unit) {
+    var address by remember { mutableStateOf(initial.orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun connect() {
+        val normalized = ServerAddress.normalize(address) ?: run {
+            error = "Enter the server address"
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { ServerAddress.probe(normalized) }
+            busy = false
+            result.onSuccess(onConnected).onFailure { failure ->
+                error = failure.message ?: "Could not reach the server"
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Aurral", style = MaterialTheme.typography.displaySmall)
+        Text(
+            "Connect to your server",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
+        )
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Server address") },
+            placeholder = { Text("100.x.y.z:3001, host.tailnet.ts.net or music.example.com") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Go,
+            ),
+            enabled = !busy,
+        )
+        if (error != null) {
+            Text(
+                error!!,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+        Button(
+            onClick = { connect() },
+            enabled = !busy && address.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+        ) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp)) else Text("Connect")
+        }
+        Text(
+            "Your credentials are entered on the server's own sign-in page.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 24.dp),
+        )
+    }
+}

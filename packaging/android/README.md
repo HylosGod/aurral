@@ -1,0 +1,52 @@
+# Aurral for Android
+
+A native Android shell for your Aurral server. It renders the server's own UI
+with no browser chrome, so every feature the server has appears here
+automatically - both the stock and the forked server.
+
+## What the app does
+
+- **One address field** on first launch: a tailnet address (`100.x.y.z:3001`),
+  a MagicDNS name (`host.tailnet.ts.net`), a LAN IP or a domain. The scheme and
+  port are inferred and the server is verified through `/api/health/bootstrap`.
+- **No browser UI**: the WebView is the whole surface - no URL bar, no tabs.
+  Links to other sites open in the system browser; the hardware back button
+  walks the in-app history first.
+- **Login** happens on the server's own sign-in page; nothing is stored here.
+
+## Included but disabled
+
+- **ShazamKit** (`app/src/main/java/org/aurral/app/identify/ShazamIdentifier.kt`):
+  the integration point is ready; `ENABLED = false`. When you have an Apple
+  developer token: drop `shazamkit-android-release.aar` into `app/libs`,
+  uncomment the dependencies in `app/build.gradle.kts`, and implement
+  `identify()`.
+- **Embedded tailnet** (`app/src/main/java/org/aurral/app/tailnet/TailnetConnector.kt`):
+  the default connector uses the device's normal network. To bake the tailnet
+  into the app without a second app, build Tailscale's `tsnet` with gomobile,
+  drop the AAR into `app/libs`, and provide a `TailnetConnector` that starts it
+  (auth key or one-time login).
+
+## Build
+
+Requires Android Studio (or an Android SDK + JDK 17). There is no Gradle wrapper
+committed; Android Studio generates it on import, or run `gradle wrapper` once.
+
+```sh
+# debug APK
+gradle :app:assembleDebug
+# release APK (signing config needed)
+gradle :app:assembleRelease
+```
+
+The output lands in `app/build/outputs/apk/`.
+
+## Server side
+
+Nothing new is required for the shell: it loads the web UI the server already
+serves. Optional endpoints for later features:
+
+- `POST /api/identify` - audio recognition fallback (AcoustID) for the web and
+  desktop clients.
+- `GET /api/shazam/token` - mints the ShazamKit developer token from stored
+  Apple credentials so the private key stays on the server.
