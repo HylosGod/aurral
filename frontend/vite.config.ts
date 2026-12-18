@@ -114,6 +114,60 @@ export default defineConfig(({ mode }) => {
                 },
               },
             },
+            {
+              // Rolling mirror of the app shell: the newest UI whenever the
+              // server answers, the last snapshot when it does not.
+              urlPattern: ({ request }) => request.mode === "navigate",
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "aurral-shell",
+                networkTimeoutSeconds: 4,
+                expiration: { maxEntries: 5 },
+              },
+            },
+            {
+              // Read-only API data so the mirrored UI still has content.
+              // Streams, artwork and previews are excluded (the native
+              // offline store owns audio; images are large and cheap to refetch).
+              urlPattern: ({ url, request }) =>
+                request.method === "GET" &&
+                /^\/(?:[^/]+\/)?api\/(?:library|artists|discover|playlists|search|download-status|users|settings|inbox)(?:\/|$)/.test(
+                  url.pathname,
+                ) &&
+                !url.pathname.includes("/stream") &&
+                !url.pathname.includes("/artwork") &&
+                !url.pathname.includes("/cover"),
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "aurral-data",
+                networkTimeoutSeconds: 4,
+                expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 7 },
+                cacheableResponse: { statuses: [200] },
+                plugins: [
+                  {
+                    // The same data is requested with different paging and
+                    // auth params; key the mirror by what actually identifies
+                    // it so an offline reload still finds it.
+                    cacheKeyWillBeUsed: async ({ request }: { request: Request }) => {
+                      const url = new URL(request.url);
+                      for (const key of [
+                        "token",
+                        "api_key",
+                        "limit",
+                        "offset",
+                        "page",
+                        "pageSize",
+                        "compact",
+                      ]) {
+                        url.searchParams.delete(key);
+                      }
+                      url.searchParams.sort();
+                      return url.toString();
+                    },
+                  },
+                ],
+              },
+            },
           ],
         },
         manifest: {
