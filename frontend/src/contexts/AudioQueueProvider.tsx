@@ -575,6 +575,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         autoplay,
         startAt,
         onLoadError: async (error) => {
+          // A decode/stream error must not send the song back to 0: remember
+          // where it was so the fallback (or a later retry) resumes there.
+          const position = engine.getPosition();
           loadedSignatureRef.current = null;
           const missing = !flac && (await isMissing(src));
           const cur = stateRef.current;
@@ -590,10 +593,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (!flac && undecodable(error) && flacFallback(original)) {
+            resumeAtRef.current = { entryId: track.entryId, position };
             loadTrackRef.current(stateRef.current, playbackIndex, { flac: true, autoplay });
             return;
           }
-          resumeAtRef.current = null;
+          resumeAtRef.current = { entryId: track.entryId, position };
           dispatch({ type: "SET_ERROR", error: "Couldn't play this track." });
           engine.pause();
         },
