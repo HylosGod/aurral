@@ -105,12 +105,13 @@ be bundled into a stock Aurral API-1 plugin; a test enforces that boundary.
 | Album art (Cover Art Archive + fetchart sources) | none                 | art                                                | fetchart, embedart                        |
 | Lyrics (LRCLIB)                                  | none                 | lyrics                                             | lyrics                                    |
 | Last.fm genres                                   | API key              | genres                                             | lastgenre                                 |
-| YouTube Music                                    | none (unofficial)    | artist search, track lookup                        | -                                         |
+| YouTube Music                                    | none (unofficial)    | artist search, catalog, album/track lookup, art    | -                                         |
 
 YouTube Music is keyless but **off by default**: it goes through the same
 unofficial Innertube session as playlist imports and artist videos, so enable
-it from Settings > Metadata providers when you want its results. It currently
-answers artist search and track lookup.
+it from Settings > Metadata providers when you want its results. It answers
+artist search, artist catalogs, album lookup (with tracklists), track lookup
+and artwork.
 
 **Soulseek (slskd) is download-only. It is not a metadata source and is never
 used for metadata or fallback.**

@@ -323,6 +323,49 @@ test("YouTube Music maps song and artist search hits to metadata candidates", as
     artistSearch: {
       search: async () => [{ id: "UC4I8aMvF6G_x6n-1ZWnlq1Q", name: "Sahxl", image: "https://img" }],
     },
+    albumSearch: {
+      search: async () => [
+        {
+          id: "album000001",
+          title: "Worst",
+          artists: ["SAHXL"],
+          year: "2024",
+          cover: "https://album/cover",
+          primaryType: "Single",
+        },
+      ],
+    },
+    albumDetails: {
+      fetch: async (albumId) => ({
+        id: albumId,
+        title: "Worst",
+        artists: ["SAHXL"],
+        year: "2024",
+        cover: "https://album/cover",
+        primaryType: "Single",
+        tracks: [
+          {
+            title: "Worst",
+            artists: ["SAHXL"],
+            durationSec: 181,
+            trackNumber: 1,
+            discNumber: null,
+          },
+        ],
+      }),
+    },
+    artistCatalog: {
+      fetch: async () => [
+        {
+          id: "album000002",
+          title: "NEVERMIND",
+          artists: ["Sahxl"],
+          year: "2025",
+          cover: "https://album/nevermind",
+          primaryType: "Album",
+        },
+      ],
+    },
   });
 
   const [track] = (await youtube.lookupTrack?.("SAHXL", "worst", ctx())) ?? [];
@@ -334,9 +377,31 @@ test("YouTube Music maps song and artist search hits to metadata candidates", as
   assert.match(String(track?.sources[0]?.url), /music\.youtube\.com\/watch\?v=video000001/);
 
   const [artist] = (await youtube.searchArtists?.("Sahxl", ctx())) ?? [];
-  assert.equal(artist?.name, "Sahxl");
-  assert.equal(artist?.imageUrl, "https://img");
-  assert.equal(artist?.sources[0]?.providerId, "youtubeMusic");
+  assert.ok(artist);
+  assert.equal(artist.name, "Sahxl");
+  assert.equal(artist.imageUrl, "https://img");
+  assert.equal(artist.sources[0]?.providerId, "youtubeMusic");
+
+  const catalog = (await youtube.getArtistCatalog?.(artist, ctx())) ?? [];
+  assert.deepEqual(
+    catalog.map((album) => [album.title, album.artistName, album.primaryType]),
+    [["NEVERMIND", "Sahxl", "Album"]],
+  );
+
+  const album = await youtube.lookupAlbum?.("SAHXL", "Worst", ctx());
+  assert.ok(album);
+  assert.equal(album.title, "Worst");
+  assert.equal(album.coverUrl, "https://album/cover");
+  assert.deepEqual(
+    album.tracks?.map((entry) => [entry.title, entry.trackNumber, entry.durationMs]),
+    [["Worst", 1, 181_000]],
+  );
+
+  const art = (await youtube.getArt?.(album, ctx())) ?? [];
+  assert.deepEqual(
+    art.map((entry) => [entry.kind, entry.url]),
+    [["front", "https://album/cover"]],
+  );
 });
 
 test("Beets reader keeps flexible attributes and album-level fields", () => {
