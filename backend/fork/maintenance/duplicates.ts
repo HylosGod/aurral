@@ -133,7 +133,7 @@ function albumEntries(db: Database.Database): (DuplicateEntry & { artistName: st
   }));
 }
 
-function groups<T extends DuplicateEntry>(
+function groups<T extends DuplicateEntry & { artistName?: string }>(
   kind: "artist" | "album",
   entries: T[],
   keyOf: (entry: T) => string,
@@ -147,7 +147,17 @@ function groups<T extends DuplicateEntry>(
   return [...byKey.entries()]
     .filter(([, list]) => list.length > 1)
     // Two real MusicBrainz identities are never the same entity.
-    .filter(([, list]) => list.filter((entry) => realMbid(entry.mbid)).length <= 1)
+    .filter(([, list]) => {
+      // Two rows with the same real MBID are duplicates; two different
+      // MusicBrainz identities never are.
+      const mbids = new Set(
+        list.flatMap((entry) => {
+          const mbid = realMbid(entry.mbid);
+          return mbid ? [mbid.toLowerCase()] : [];
+        }),
+      );
+      return mbids.size <= 1;
+    })
     .map(([key, list]) => ({
       kind,
       key,

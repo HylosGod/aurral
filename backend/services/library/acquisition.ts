@@ -227,6 +227,8 @@ function saveNewArtist(
   );
 }
 
+const artistByMbid = (mbid: string) => (mbid ? libraryArtistFallback(mbid) : null);
+
 export async function addArtistCore(
   mbid: string,
   artistName: string,
@@ -239,15 +241,24 @@ export async function addArtistCore(
   }
   if (normalizedMbid.startsWith("fork-artist-")) {
     const { getForkDb } = await import("../../fork/db/forkDb.ts");
-    const row = (getForkDb().prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(normalizedMbid) as any);
-    if (!row) return { error: "Artist not found in fork catalog", statusCode: 404, code: "artist_not_found" } as LibraryFailure;
-    const name = String(row.name || requestedName || "Unknown Artist").trim();
-    const imageUrl = row.image_url ? String(row.image_url) : null;
+    const rawRow: unknown = getForkDb().prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(normalizedMbid);
+    if (!isRecord(rawRow)) return { error: "Artist not found in fork catalog", statusCode: 404, code: "artist_not_found" };
+    const row = rawRow;
+    const rowMbid = typeof row.mbid === "string" ? row.mbid.trim() : "";
+    const name = String(typeof row.name === "string" ? row.name : requestedName || "Unknown Artist").trim();
+    const imageUrl = typeof row.image_url === "string" && row.image_url ? row.image_url : null;
     let genres: string[] = [];
-    try { const g = JSON.parse(String(row.genres_json || "[]")); if (Array.isArray(g)) genres = g.filter((x:any)=>typeof x==="string"); } catch {}
+    try {
+      const g: unknown = JSON.parse(typeof row.genres_json === "string" ? row.genres_json : "[]");
+      if (Array.isArray(g)) genres = g.filter((x): x is string => typeof x === "string");
+    } catch {}
     const identityKey = buildIdentityKey("fork-artist", normalizedMbid);
-    // Prefer the fork-identity row; a legacy mbid:fork-artist row must never win.
-    const existing = libraryArtistFallback(identityKey) ?? libraryArtistFallback(normalizedMbid);
+    // A fork artist that already carries a MusicBrainz ID belongs to that
+    // artist. Reuse the MBID row instead of creating a second artist with the
+    // same name and MBID; only fall back to the fork identity when it doesn't.
+    const canonical = artistByMbid(rowMbid);
+    const existing =
+      canonical ?? libraryArtistFallback(identityKey) ?? libraryArtistFallback(normalizedMbid);
     if (existing) {
       scheduleReleaseMetadataRefresh();
       return libraryArtistFallback(existing.id) ?? existing;
@@ -255,7 +266,7 @@ export async function addArtistCore(
     const artist = db.transaction(() =>
       upsertLibraryArtist({
         identityKey,
-        mbid: row.mbid ? String(row.mbid) : null,
+        mbid: rowMbid || null,
         name,
         metadata: {
           id: normalizedMbid,
