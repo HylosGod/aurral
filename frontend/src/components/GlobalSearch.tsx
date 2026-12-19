@@ -14,7 +14,12 @@ import { parseResponse } from "hono/client";
 import { staticPlaylistsClient } from "../utils/api/clients/staticPlaylists.ts";
 import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { librarySearchQuery, unifiedSearchQuery } from "../utils/api/endpoints/search.ts";
+import {
+  librarySearchQuery,
+  resolveSearchLink,
+  unifiedSearchQuery,
+} from "../utils/api/endpoints/search.ts";
+import { linkLabel, linkTarget } from "../utils/searchLink.ts";
 import {
   buildUnifiedSuggestionSections,
   flattenSuggestionSections,
@@ -51,6 +56,11 @@ import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
 import { asApiError } from "../utils/api/core.ts";
+
+const HTTP_URL = /^https?:\/\//i;
+
+const shouldShowSuggestions = (open: boolean, query: string) =>
+  open && !HTTP_URL.test(query);
 
 type SuggestionMode = "tag" | "unified";
 type SuggestionItem = SearchSuggestion & {};
@@ -363,7 +373,11 @@ function GlobalSearch() {
 
   const trimmedQuery = searchQuery.trim();
   const { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows } =
-    useSearchQueries(suggestionsOpen, trimmedQuery, albumOverrides);
+    useSearchQueries(
+      shouldShowSuggestions(suggestionsOpen, trimmedQuery),
+      trimmedQuery,
+      albumOverrides,
+    );
 
   const selectableRows = useMemo(() => {
     if (suggestionMode === "tag") return suggestionRows;
@@ -467,9 +481,38 @@ function GlobalSearch() {
     [navigate, closeAutocomplete, rememberSearch],
   );
 
+  const openSearchLink = useCallback(
+    async (raw: string) => {
+      try {
+        const resolved = await resolveSearchLink(raw.trim());
+        const label = linkLabel(resolved);
+        if (label) showInfo(`Link: ${label}`);
+        const target = await linkTarget(resolved);
+        if (target) navigate(target);
+        else showError("Couldn't read that link");
+      } catch (error) {
+        showError(getApiErrorMessage(error, "Couldn't read that link"));
+      } finally {
+        setSearchQuery("");
+        closeAutocomplete();
+        setInputFocused(false);
+      }
+    },
+    [closeAutocomplete, navigate, showError, showInfo],
+  );
+
+  const runSearch = useCallback(
+    (value: string) => {
+      if (HTTP_URL.test(value.trim())) return openSearchLink(value);
+      navigateToSearch(value);
+      return undefined;
+    },
+    [navigateToSearch, openSearchLink],
+  );
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    navigateToSearch(searchQuery);
+    void runSearch(searchQuery);
   };
 
   const handleSuggestionSelect = useCallback(

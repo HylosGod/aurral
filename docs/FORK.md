@@ -527,6 +527,12 @@ release. Spoken numbers are also tried as digits ("one of one" finds "1 of 1"),
 and each variant's track results are scored instead of taking the first hit.
 If nothing matches, the words are put in the search box.
 
+Pasting a streaming link (YouTube Music, YouTube, Spotify, Apple Music and
+the other services the link resolver knows) into the search box resolves it
+instead of searching the URL text. An owned track opens its album; otherwise
+the artist page opens (where provider catalogs are merged), with a normal
+search as the last fallback.
+
 ### ShazamKit (optional, not enabled)
 
 The Android shell has a ShazamKit integration point
