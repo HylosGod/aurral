@@ -408,9 +408,25 @@ changes stay with admins.
   changing album or track monitoring. Without it the monitoring menu only
   offers adding an unmonitored artist.
 
+### What each monitoring permission allows
+
+| Permission | On | Off |
+| --- | --- | --- |
+| **Add artist** | Add an artist and put them on the monitor list with the normal rules; also turn monitoring on for an existing artist that is unmonitored and has no custom rules. | Cannot add an artist or put anyone on the monitor list. |
+| **Change or stop artist monitoring** | Stop monitoring, switch or edit monitoring rules, preview a plan, remove monitoring exclusions, and change album or track monitoring. | Can still add with **Add artist**, but cannot remove or retune monitoring. |
+
+The add-versus-change split is fork behavior. Upstream uses the same
+permission names, but the fork's artist route treats "add to the monitor list
+with the default rules" as an **Add artist** action, while stopping or
+retuning monitoring stays behind **Change or stop artist monitoring**. A
+desktop or mobile client that bundles its own copy of the stock frontend can
+show the older labels or omit the fork's add-only menu even when it is
+connected to this server; use the server's web UI to see the fork labels.
+
 Admins always have every permission. An admin can grant any of these to a
 regular user, but the shipped defaults keep destructive and monitoring-change
-abilities off.
+abilities off. The defaults only affect non-admin accounts: an admin's role
+grants everything, while the stored flags matter for everyone else.
 
 ## Tailnet access and account requests for the Android app (built Dec 18, 2026)
 
