@@ -90,7 +90,9 @@ The output lands in `app/build/outputs/apk/`.
 Nothing new is required for the shell: it loads the web UI the server already
 serves. Optional endpoints for later features:
 
-- `POST /api/identify` - audio recognition fallback (AcoustID) for the web and
-  desktop clients.
-- `GET /api/shazam/token` - mints the ShazamKit developer token from stored
-  Apple credentials so the private key stays on the server.
+- `POST /api/identify` - short-clip recognition endpoint, kept for a future
+  engine. AcoustID can only identify full files, so the app has no button for
+  it; voice search uses Android's speech recognizer instead.
+- Planned for ShazamKit: a server endpoint that mints the developer token from
+  stored Apple credentials, so the private key never ships in the APK. The
+  Android hook is disabled until that exists.

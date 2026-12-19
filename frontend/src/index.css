@@ -1607,7 +1607,7 @@ textarea:disabled {
     display: flex;
   }
 
-  .app-header-actions > :not(.app-inbox-menu):not(.app-header-identify) {
+  .app-header-actions > :not(.app-inbox-menu) {
     display: none;
   }
 

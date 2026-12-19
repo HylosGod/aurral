@@ -428,38 +428,32 @@ regular user, but the shipped defaults keep destructive and monitoring-change
 abilities off. The defaults only affect non-admin accounts: an admin's role
 grants everything, while the stored flags matter for everyone else.
 
-## Identify music with AcoustID (built Dec 18, 2026)
+## AcoustID, voice search and ShazamKit (built Dec 18, 2026)
 
 ### Where the controls are
 
-- **Listening:** the microphone button in the server UI's top header (next to
-  the inbox and profile controls). It opens the **Identify music** dialog,
-  records up to **45 seconds**, and sends the clip when you stop it or the
-  timer runs out. The phone app shows the same server UI in its WebView.
-- **Results:** each match shows the title and artist; songs already in the
-  library link straight to their album/release group.
-- **Settings:** Settings > **Metadata providers** > **AcoustID**. Turn the
-  provider on and paste the keys there. The same page lists every other
+- **AcoustID:** Settings > **Metadata providers** > **AcoustID**. Turn the
+  provider on and paste its keys there. The same page lists every other
   metadata provider and its priority.
-- **Voice search (Android app):** the microphone inside the search box uses
-  Android's speech recognizer instead of AcoustID. Say a song or artist (for
-  example "Crooked Smile by J Cole"); the transcript is searched in the
-  library and the first matching track starts playing. Naming an album (for
-  example "Flower Boy by Tyler the Creator") plays that album from track one
-  in track order and turns shuffle off, including a single-track release.
-  Spoken numbers are also tried as digits ("one of one" finds "1 of 1"). If nothing matches, the words are put
-  in the search box. It needs Google speech services on the phone, not an
-  AcoustID key. The header microphone is still the fingerprint identify
-  feature.
+- **Voice search (Android app):** the microphone inside the search box. It
+  uses Android's speech recognizer, not AcoustID. It needs Google speech
+  services on the phone, not an AcoustID key.
+- **There is no microphone identify button in the header.** It was removed
+  because AcoustID cannot identify short recordings (below).
 
-### How it runs
+### What AcoustID is used for
 
-The recording happens **on the client** (browser or Android WebView,
-`MediaRecorder`). The **server** does the rest: `POST /api/identify` converts
-the clip to mono WAV with ffmpeg, runs Chromaprint's `fpcalc`, asks AcoustID for
-matching recordings, and checks the returned MusicBrainz recording IDs against
-the library. The keys never reach the client, and the temporary clip is deleted
-after the request.
+AcoustID is a **full-file** fingerprint provider in the metadata cascade and
+for Beets' `chroma` plugin. It helps match complete library files that arrive
+untagged or mis-tagged.
+
+It is not a Shazam-style song recognizer. AcoustID's own FAQ says the service
+cannot identify short audio snippets; it was designed for full files. Testing
+45, 60, 90 and 150 second excerpts of a known track returned nothing, while
+the full file matched immediately. The old header microphone recorded up to 45
+seconds and then asked AcoustID, so it could not work reliably. The
+`POST /api/identify` endpoint remains on the server for a future short-clip
+engine, but no UI uses it.
 
 ### Keys and setup
 
@@ -471,10 +465,16 @@ after the request.
   be short strings; length does not tell them apart.
 - `fpcalc` must be on the server (`libchromaprint-tools` on Debian; the fork's
   Docker image already installs it).
-- Short clips are the limiting factor: AcoustID matches a full track much more
-  reliably than a 10-45 second excerpt, especially when the clip starts in the
-  middle of a song. A "no match" answer usually means the excerpt was too
-  short or too quiet, not that the key is wrong.
+
+### Voice search
+
+Say a song or artist (for example "Crooked Smile by J Cole"). The transcript is
+searched in the library and the first matching track starts playing. Naming an
+album (for example "Flower Boy by Tyler the Creator") plays that album from
+track one in track order and turns shuffle off, including a single-track
+release. Spoken numbers are also tried as digits ("one of one" finds "1 of 1"),
+and each variant's track results are scored instead of taking the first hit.
+If nothing matches, the words are put in the search box.
 
 ### ShazamKit (optional, not enabled)
 
@@ -482,7 +482,7 @@ The Android shell has a ShazamKit integration point
 (`packaging/android/app/src/main/java/org/aurral/app/identify/ShazamIdentifier.kt`),
 but it is **disabled by default** (`ENABLED = false`). Using it requires an
 Apple developer token, the ShazamKit Android AAR, and implementing the identify
-call. AcoustID works without any of that.
+call. A short-clip engine like that is what early-stop recognition would need.
 
 ## Tailnet access and account requests for the Android app (built Dec 18, 2026)
 
