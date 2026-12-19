@@ -30,7 +30,7 @@ different tools - this page is honest about both.
 - **Fork features are part of it**: tailnet access requests with automatic key
   minting, auto-approved accounts from the tailnet, inbox and native
   notifications for account requests, and provider-backed identify through
-  the server (AcoustID).
+  the server (the open-source Shazam client, with AcoustID for full files).
 - **One codebase, no native modules**: a WebView shell with a small Go tailnet
   wrapper - easier to audit and to keep working across server versions.
 - **Embedded tailnet with no second app** (Pocket also does this) *plus* the

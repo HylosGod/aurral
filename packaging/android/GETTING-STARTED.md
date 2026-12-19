@@ -149,8 +149,9 @@ free providers. The optional ones each add something:
 - **Discogs** (free token from discogs.com > Settings > Developers): more
   albums, especially mixtapes and vinyl.
 - **AcoustID** (free key from acoustid.org): improves matching of full music
-  files. It cannot identify short microphone clips; voice search in the
-  search box does that with Android's speech services.
+  files. It cannot identify short microphone clips; the header microphone
+  uses the server's open-source Shazam client, and voice search in the search
+  box uses Android's speech services.
 - **Spotify / Last.fm**: more genres and previews, if you have accounts.
 
 Leave anything you don't have switched off - nothing breaks.
@@ -313,6 +314,7 @@ https://github.com/HylosGod/aurral/blob/fork/core-providers/docs/FORK.md
 | Maintenance notices | Emails everyone who has an address on file | **Yes** (needs SMTP set up) |
 | Forced password change | "Choose a new password" screen; fingerprint unlock updates to the new password | **Yes** |
 | Auto-approve from tailnet | Skips the second approval for devices already on the tailnet | **Yes** |
+| Song recognition | Listens through the header microphone and names the song (open-source Shazam client on the server) | **Yes** (server) |
 | Voice search | Say a song or album into the search box microphone; it finds and plays it (Android speech services) | **Yes** (server UI) |
 | Background playback | Keeps playing with the app closed / screen off | No |
 | Media controls | Play/pause/next on the lock screen and in the notification | No |

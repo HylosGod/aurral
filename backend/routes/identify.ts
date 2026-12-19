@@ -1,16 +1,18 @@
-// Listen-and-identify: a short audio clip is fingerprinted and matched through
-// the fork's metadata providers (AcoustID), then looked up in the library.
-// Providers and their keys are user settings - never hardcoded here.
+// Listen-and-identify: a short audio clip is recognized with the open-source
+// Shazam client, then matched against the library. Keys and the recognizer
+// live on the server; the clip is temporary.
 
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { db } from "../config/db-sqlite.ts";
-import type { AppEnv } from "../middleware/requestUser.ts";
+import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
 import { requireAuth } from "../middleware/guards.ts";
 import { logger } from "../services/logger.ts";
+import { getNormalizedText } from "../services/providers/metadataRanking.ts";
+import { recognizeWithShazam, type ShazamMatch } from "../services/shazamRecognition.ts";
+import { searchLibrary } from "../services/unifiedSearchService.ts";
 
 const MAX_CLIP_BYTES = 25 * 1024 * 1024;
 
@@ -19,30 +21,77 @@ const run = (command: string, args: string[]) =>
     execFile(command, args, { timeout: 60_000 }, (error) => (error ? reject(error) : resolve()));
   });
 
-const libraryTrackByRecording = db.prepare<
-  [string],
-  {
-    track_id: number;
-    track_title: string;
-    album_id: number | null;
-    album_title: string | null;
-    release_group_mbid: string | null;
-    artist_id: number | null;
-    artist_name: string | null;
-    artist_mbid: string | null;
-  }
->(
-  `SELECT track.id AS track_id, track.title AS track_title,
-          album.id AS album_id, album.title AS album_title,
-          album.release_group_mbid AS release_group_mbid,
-          artist.id AS artist_id, artist.name AS artist_name, artist.mbid AS artist_mbid
-   FROM library_tracks AS track
-   LEFT JOIN library_album_tracks AS link ON link.track_id = track.id
-   LEFT JOIN library_albums AS album ON album.id = link.album_id
-   LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
-   WHERE track.mbid = ?
-   ORDER BY track.id LIMIT 1`,
-);
+type LibraryAlbumResult = ReturnType<typeof searchLibrary>["albums"][number];
+type LibraryTrackResult = ReturnType<typeof searchLibrary>["tracks"][number];
+
+function albumForOwned(
+  owned: LibraryTrackResult | null,
+  albums: LibraryAlbumResult[],
+): LibraryAlbumResult | null {
+  if (!owned?.libraryAlbumId) return null;
+  return albums.find((album) => String(album.libraryId) === String(owned.libraryAlbumId)) ?? null;
+}
+
+const displayText = (...values: (string | null | undefined)[]) =>
+  values.find((value) => Boolean(value)) ?? null;
+
+/** Shazam titles carry "(feat. ...)" and "[feat. ...]" the library title lacks. */
+const coreTitle = (value: string) =>
+  value
+    .replace(/\s*[[(][^)\]]*[)\]]/g, " ")
+    .replace(/\b(?:feat|featuring|ft)\.?\s+.*$/i, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function scoreLibraryTrack(track: LibraryTrackResult, title: string, artist: string) {
+  const candidateTitle = getNormalizedText(track.title);
+  const candidateArtist = getNormalizedText(track.artistName);
+  let titleScore = 0;
+  if (candidateTitle === title) titleScore = 3;
+  else if (candidateTitle.includes(title) || title.includes(candidateTitle)) titleScore = 2;
+  let artistScore = 0;
+  if (candidateArtist === artist) artistScore = 2;
+  else if (candidateArtist.includes(artist) || artist.includes(candidateArtist)) artistScore = 1;
+  return titleScore + artistScore;
+}
+
+function ownedTrack(results: ReturnType<typeof searchLibrary>, match: ShazamMatch) {
+  const title = getNormalizedText(coreTitle(match.title));
+  const artist = getNormalizedText(match.artistName);
+  const [best] = results.tracks
+    .filter((track) => track.inLibrary)
+    .map((track) => ({ track, score: scoreLibraryTrack(track, title, artist) }))
+    .sort((left, right) => right.score - left.score);
+  return best && best.score >= 3 ? best.track : null;
+}
+
+function libraryMatch(owned: LibraryTrackResult | null, album: LibraryAlbumResult | null) {
+  if (!owned) return null;
+  return {
+    trackId: owned.libraryTrackId ?? null,
+    albumId: owned.libraryAlbumId,
+    albumTitle: owned.albumTitle ?? album?.title ?? null,
+    artistId: owned.libraryArtistId ?? null,
+    artistName: owned.artistName,
+    artistMbid: owned.artistMbid ?? null,
+  };
+}
+
+function toIdentifyMatch(match: ShazamMatch, user: RequestUser) {
+  const query = [coreTitle(match.title), match.artistName].filter(Boolean).join(" ");
+  const results = searchLibrary(query, { limit: 8, user });
+  const owned = ownedTrack(results, match);
+  const album = albumForOwned(owned, results.albums);
+  return {
+    score: match.score ?? 1,
+    title: match.title,
+    artistName: match.artistName,
+    albumTitle: displayText(match.albumTitle, owned?.albumTitle, album?.title),
+    artworkUrl: displayText(match.artworkUrl, owned?.coverUrl, album?.coverUrl),
+    shazamUrl: match.shazamUrl,
+    library: libraryMatch(owned, album),
+  };
+}
 
 export default new Hono<AppEnv>()
   .basePath("/identify")
@@ -79,57 +128,16 @@ export default new Hono<AppEnv>()
         wav,
       ]);
 
-      const { forkRegistry } = await import("../fork/service.ts");
-      const registry = forkRegistry();
-      const provider = registry.get("acoustid");
-      if (!provider?.fingerprint) {
-        return c.json({ error: "No audio recognition provider is available" }, 503);
-      }
-      const settings = registry.settingsFor(provider);
-      if (!settings.enabled) {
+      const recognized = await recognizeWithShazam(wav);
+      if ("error" in recognized) {
         return c.json(
-          { error: "Audio recognition is disabled on this server", code: "provider_disabled" },
-          503,
-        );
-      }
-      let matches: Awaited<ReturnType<typeof provider.fingerprint>>;
-      try {
-        matches = await provider.fingerprint(wav, { settings });
-      } catch (error) {
-        logger.info("identify", "Audio recognition failed", {
-          message: error instanceof Error ? error.message : String(error),
-        });
-        return c.json(
-          {
-            error: "The recognition service could not answer",
-            message: error instanceof Error ? error.message : String(error),
-          },
+          { error: "The recognition service could not answer", message: recognized.error },
           502,
         );
       }
-      const results = matches.slice(0, 8).map((match) => {
-        const recordingMbid = match.recordingMbid ?? null;
-        const owned = recordingMbid ? libraryTrackByRecording.get(recordingMbid) : undefined;
-        return {
-          score: match.score,
-          recordingMbid,
-          title: match.track?.title ?? "",
-          artistName: match.track?.artistName ?? "",
-          albumTitle: match.track?.albumTitle ?? null,
-          library: owned
-            ? {
-                trackId: owned.track_id,
-                albumId: owned.album_id,
-                albumTitle: owned.album_title,
-                releaseGroupMbid: owned.release_group_mbid,
-                artistId: owned.artist_id,
-                artistName: owned.artist_name,
-                artistMbid: owned.artist_mbid,
-              }
-            : null,
-        };
-      });
-      return c.json({ matches: results }, 200);
+
+      const matches = recognized.matches.map((match) => toIdentifyMatch(match, c.var.user));
+      return c.json({ matches }, 200);
     } catch (error) {
       logger.warn("identify", "Could not process the audio clip", {
         message: error instanceof Error ? error.message : String(error),

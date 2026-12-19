@@ -36,8 +36,9 @@ read what runs before they run it. That applies to the server and to the APK.
   Settings > Notifications > Email. Email can stay off: saving other settings
   (including default permissions) never requires a sender address, and one is
   only required when email is turned on.
-- **Listen and identify**: a short clip from the microphone is fingerprinted
-  (AcoustID) and matched against your library.
+- **Listen and identify**: a short clip from the microphone is recognized
+  with the open-source Shazam client and matched against your library.
+  AcoustID stays available for full-file fingerprint matching.
 - **Bring-your-own Beets**: live Beets worker, outside index, ID correction,
   path fix, Beets job previews/approval/revert.
 - **Clean-version handling**: flagged clean/censored copies are replaced in the
@@ -428,20 +429,35 @@ regular user, but the shipped defaults keep destructive and monitoring-change
 abilities off. The defaults only affect non-admin accounts: an admin's role
 grants everything, while the stored flags matter for everyone else.
 
-## AcoustID, voice search and ShazamKit (built Dec 18, 2026)
+## Song recognition, AcoustID and voice search (built Dec 18, 2026)
 
 ### Where the controls are
 
-- **AcoustID:** Settings > **Metadata providers** > **AcoustID**. Turn the
-  provider on and paste its keys there. The same page lists every other
-  metadata provider and its priority.
+- **Song recognition:** the microphone button in the server UI's top header.
+  It records up to 45 seconds, checks the audio about every 6 seconds, and
+  stops as soon as a song is recognized.
 - **Voice search (Android app):** the microphone inside the search box. It
-  uses Android's speech recognizer, not AcoustID. It needs Google speech
-  services on the phone, not an AcoustID key.
-- **There is no microphone identify button in the header.** It was removed
-  because AcoustID cannot identify short recordings (below).
+  uses Android's speech recognizer, not song recognition.
+- **AcoustID:** Settings > **Metadata providers** > **AcoustID**. The keys
+  live there and the provider can be turned off without deleting them.
+- **ShazamKit:** no user-facing control; the Android hook is disabled.
 
-### What AcoustID is used for
+### Short-clip song recognition
+
+- **Engine:** [ShazamIO](https://github.com/shazamio/ShazamIO) (MIT), the
+  open-source Shazam client. The Docker image installs it in a Python venv at
+  `/opt/shazam` (set `SHAZAM_PYTHON` to use another interpreter).
+- **Flow:** the client records with `MediaRecorder` and sends the audio so far
+  to `POST /api/identify` every ~6 seconds. The server converts it to WAV with
+  ffmpeg, recognizes it, and stops the recording on the first match.
+- **Results:** the server searches the library by title and artist. A match
+  links to its album; an unknown song shows its title/artist/artwork and a
+  search link to find it for download.
+- **Caveat:** this uses Shazam's private API, so it can break without notice
+  and may be subject to Shazam's terms. It is a temporary workaround; the
+  official ShazamKit path stays in the Android shell for later.
+
+### AcoustID (full files)
 
 AcoustID is a **full-file** fingerprint provider in the metadata cascade and
 for Beets' `chroma` plugin. It helps match complete library files that arrive
@@ -450,12 +466,7 @@ untagged or mis-tagged.
 It is not a Shazam-style song recognizer. AcoustID's own FAQ says the service
 cannot identify short audio snippets; it was designed for full files. Testing
 45, 60, 90 and 150 second excerpts of a known track returned nothing, while
-the full file matched immediately. The old header microphone recorded up to 45
-seconds and then asked AcoustID, so it could not work reliably. The
-`POST /api/identify` endpoint remains on the server for a future short-clip
-engine, but no UI uses it.
-
-### Keys and setup
+the full file matched immediately. Do not point the microphone at AcoustID.
 
 - **Application key** - register the application at
   [acoustid.org/new-application](https://acoustid.org/new-application). Use
@@ -482,7 +493,7 @@ The Android shell has a ShazamKit integration point
 (`packaging/android/app/src/main/java/org/aurral/app/identify/ShazamIdentifier.kt`),
 but it is **disabled by default** (`ENABLED = false`). Using it requires an
 Apple developer token, the ShazamKit Android AAR, and implementing the identify
-call. A short-clip engine like that is what early-stop recognition would need.
+call. It is the official alternative to the temporary ShazamIO workaround.
 
 ## Tailnet access and account requests for the Android app (built Dec 18, 2026)
 

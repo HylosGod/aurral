@@ -30,12 +30,12 @@ web product.
   tabs or browser chrome. External links open in the system browser, the
   hardware back button walks the in-app history first, and the app is always
   dark to match the Aurral UI.
-- **Microphone and voice search**: the WebView only grants audio capture to
-  the connected server's origin, and only after Android's runtime permission
-  is granted; `MODIFY_AUDIO_SETTINGS` is also required to select the capture
-  device. The search-box microphone uses Android's speech recognizer through
-  the `AurralVoice` bridge. The old header identify button was removed because
-  AcoustID cannot identify short clips.
+- **Microphone, song recognition and voice search**: the WebView only grants
+  audio capture to the connected server's origin, and only after Android's
+  runtime permission is granted; `MODIFY_AUDIO_SETTINGS` is also required to
+  select the capture device. The header microphone records a clip for the
+  server's open-source Shazam client. The search-box microphone uses Android's
+  speech recognizer through the `AurralVoice` bridge.
 - **Native account-request notifications**: while connected, a periodic
   background check asks the server for pending account requests and posts a
   real Android notification ("User approval: <name>"). Tapping it opens the
@@ -221,8 +221,9 @@ Permissions and why:
   over a tailnet, or through a domain with a reverse proxy. The app validates
   it with `/api/health/bootstrap`.
 - **The fork** (this repository's server build) for the extra features that
-  live server-side: multi-provider metadata, account requests, full-file
-  AcoustID matching. A stock server works too - the app simply shows its UI.
+  live server-side: multi-provider metadata, account requests, short-clip
+  Shazam recognition and full-file AcoustID matching. A stock server works too
+  - the app simply shows its UI.
 - **HTTPS** for anything exposed publicly. The app allows cleartext HTTP so a
   tailnet/LAN address on port 3001 works; put a TLS reverse proxy in front of
   a public domain.

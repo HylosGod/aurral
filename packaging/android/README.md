@@ -90,9 +90,11 @@ The output lands in `app/build/outputs/apk/`.
 Nothing new is required for the shell: it loads the web UI the server already
 serves. Optional endpoints for later features:
 
-- `POST /api/identify` - short-clip recognition endpoint, kept for a future
-  engine. AcoustID can only identify full files, so the app has no button for
-  it; voice search uses Android's speech recognizer instead.
+- `POST /api/identify` - short-clip song recognition through the server's
+  open-source Shazam client (ShazamIO); the result is matched against the
+  library. The header microphone uses it, checking every few seconds and
+  stopping on the first match.
 - Planned for ShazamKit: a server endpoint that mints the developer token from
   stored Apple credentials, so the private key never ships in the APK. The
-  Android hook is disabled until that exists.
+  Android hook is disabled until that exists; the ShazamIO client is the
+  temporary workaround.

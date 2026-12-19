@@ -79,6 +79,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     fonts-dejavu-core \
     fonts-noto-color-emoji \
     python3 \
+    python3-venv \
     ca-certificates \
     libjemalloc2 \
     libchromaprint-tools \
@@ -89,7 +90,14 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     && mkdir -p /config \
     && chown -R nodejs:nodejs /config
 
-ENV LD_PRELOAD=libjemalloc.so.2 \
+# Short-clip song recognition for the microphone. ShazamIO is the MIT-licensed
+# open client; AcoustID stays for full-file fingerprint matching.
+RUN python3 -m venv /opt/shazam \
+    && /opt/shazam/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/shazam/bin/pip install --no-cache-dir shazamio==0.9.0
+
+ENV SHAZAM_PYTHON=/opt/shazam/bin/python \
+    LD_PRELOAD=libjemalloc.so.2 \
     MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0
 
 COPY --link --from=tools /ffmpeg/ /
