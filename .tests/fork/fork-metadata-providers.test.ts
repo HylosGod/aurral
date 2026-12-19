@@ -276,6 +276,33 @@ test("AcoustID: fingerprint via an injected fpcalc, POST lookup, score threshold
   assert.equal(matches[0]?.recordingMbid, "rec-1");
   assert.equal(calls[0]?.init?.method, "POST");
   assert.match(String(calls[0]?.init?.body), /duration=200/);
+  assert.match(String(calls[0]?.init?.body), /client=key/);
+  assert.doesNotMatch(String(calls[0]?.init?.body), /user=/);
+
+  await acoustid.fingerprint?.("/m/a.flac", ctx({ apiKey: "key", userKey: "user-key" }));
+  assert.match(String(calls[1]?.init?.body), /user=user-key/);
+
+  const registry = new ProviderRegistry(() => null);
+  registry.register(acoustid);
+  assert.deepEqual(
+    registry.missingCredentials(acoustid, {
+      enabled: true,
+      priority: 0,
+      credentials: { apiKey: "key" },
+      options: {},
+    }),
+    [],
+    "the user key is optional",
+  );
+  assert.deepEqual(
+    registry.missingCredentials(acoustid, {
+      enabled: true,
+      priority: 0,
+      credentials: {},
+      options: {},
+    }),
+    ["apiKey"],
+  );
 });
 
 test("Beets reader keeps flexible attributes and album-level fields", () => {

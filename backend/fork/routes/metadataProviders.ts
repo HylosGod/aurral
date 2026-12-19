@@ -53,6 +53,7 @@ function providerView(provider: MetadataProvider, settings: ProviderSettings) {
       kind: field.kind,
       secret: field.secret,
       helpUrl: field.helpUrl ?? null,
+      optional: field.optional === true,
     })),
     enabled: settings.enabled,
     priority: settings.priority,

@@ -59,6 +59,16 @@ export function createAcoustidProvider({
         secret: true,
         helpUrl: "https://acoustid.org/new-application",
       },
+      {
+        // AcoustID requires the user's own key for lookups from Jan 1, 2027,
+        // alongside the application key. Optional until then.
+        key: "userKey",
+        label: "User API key",
+        kind: "apiKey",
+        secret: true,
+        helpUrl: "https://acoustid.org/api-key",
+        optional: true,
+      },
     ],
     defaults: { enabled: false, priority: 10 },
     beetsPlugins: ["chroma"],
@@ -66,11 +76,13 @@ export function createAcoustidProvider({
     async fingerprint(filePath, ctx) {
       const apiKey = ctx.settings.credentials.apiKey?.trim();
       if (!apiKey) throw new ProviderNotConfiguredError("acoustid", ["apiKey"]);
+      const userKey = ctx.settings.credentials.userKey?.trim();
       const fpcalcPath = textOf(ctx.settings.options.fpcalcPath) ?? "fpcalc";
       const minScore = numberOf(ctx.settings.options.minScore) ?? 0.5;
       const { duration, fingerprint } = await fingerprinter(fpcalcPath, filePath);
       const body = new URLSearchParams({
         client: apiKey,
+        ...(userKey && { user: userKey }),
         meta: "recordings releasegroups",
         duration: String(Math.round(duration)),
         fingerprint,

@@ -72,7 +72,11 @@ function CredentialFields({ provider }: { provider: Provider }) {
     const id = `fork-provider-${provider.id}-${field.key}`;
     const saved = provider.credentialsSet.includes(field.key);
     return (
-      <SettingsRow key={field.key} label={`${provider.displayName}: ${field.label}`} htmlFor={id}>
+      <SettingsRow
+        key={field.key}
+        label={`${provider.displayName}: ${field.label}${field.optional ? " (optional)" : ""}`}
+        htmlFor={id}
+      >
         <SettingsCommitInput
           id={id}
           type={field.secret ? "password" : "text"}

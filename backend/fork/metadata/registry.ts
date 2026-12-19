@@ -79,6 +79,7 @@ export class ProviderRegistry {
 
   missingCredentials(provider: MetadataProvider, settings: ProviderSettings) {
     return provider.requiredCredentials
+      .filter((field) => !field.optional)
       .filter((field) => !settings.credentials[field.key]?.trim())
       .map((field) => field.key);
   }

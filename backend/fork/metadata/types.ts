@@ -24,6 +24,8 @@ export type CredentialField = {
   /** Secret fields are encrypted at rest and never returned to the client. */
   secret: boolean;
   helpUrl?: string;
+  /** Optional fields are shown and stored, but never block the provider. */
+  optional?: boolean;
 };
 
 /** Per-provider user settings, persisted in fork.db (fork_provider_settings). */
