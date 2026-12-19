@@ -1,4 +1,4 @@
-// Listen-and-identify: records up to 10 seconds from the microphone, sends the
+// Listen-and-identify: records up to 45 seconds from the microphone, sends the
 // clip to the server (AcoustID fingerprinting) and lists the matches, linking
 // straight into the library copy when the song is owned.
 
@@ -11,7 +11,7 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import RouteLink from "./RouteLink";
 import TooltipButton from "./TooltipButton";
 
-const MAX_SECONDS = 10;
+const MAX_SECONDS = 45;
 type Phase = "listening" | "identifying" | "done" | "error";
 
 function matchLinks(match: IdentifyMatch) {

@@ -428,6 +428,52 @@ regular user, but the shipped defaults keep destructive and monitoring-change
 abilities off. The defaults only affect non-admin accounts: an admin's role
 grants everything, while the stored flags matter for everyone else.
 
+## Identify music with AcoustID (built Dec 18, 2026)
+
+### Where the controls are
+
+- **Listening:** the microphone button in the server UI's top header (next to
+  the inbox and profile controls). It opens the **Identify music** dialog,
+  records up to **45 seconds**, and sends the clip when you stop it or the
+  timer runs out. The phone app shows the same server UI in its WebView.
+- **Results:** each match shows the title and artist; songs already in the
+  library link straight to their album/release group.
+- **Settings:** Settings > **Metadata providers** > **AcoustID**. Turn the
+  provider on and paste the keys there. The same page lists every other
+  metadata provider and its priority.
+
+### How it runs
+
+The recording happens **on the client** (browser or Android WebView,
+`MediaRecorder`). The **server** does the rest: `POST /api/identify` converts
+the clip to mono WAV with ffmpeg, runs Chromaprint's `fpcalc`, asks AcoustID for
+matching recordings, and checks the returned MusicBrainz recording IDs against
+the library. The keys never reach the client, and the temporary clip is deleted
+after the request.
+
+### Keys and setup
+
+- **Application key** - register the application at
+  [acoustid.org/new-application](https://acoustid.org/new-application). Use
+  `Aurral` as the name and `0.3.0` as the version. This is the `client` key.
+- **User key** - from [acoustid.org/api-key](https://acoustid.org/api-key).
+  Optional today, required for lookups from **January 1, 2027**. Both keys can
+  be short strings; length does not tell them apart.
+- `fpcalc` must be on the server (`libchromaprint-tools` on Debian; the fork's
+  Docker image already installs it).
+- Short clips are the limiting factor: AcoustID matches a full track much more
+  reliably than a 10-45 second excerpt, especially when the clip starts in the
+  middle of a song. A "no match" answer usually means the excerpt was too
+  short or too quiet, not that the key is wrong.
+
+### ShazamKit (optional, not enabled)
+
+The Android shell has a ShazamKit integration point
+(`packaging/android/app/src/main/java/org/aurral/app/identify/ShazamIdentifier.kt`),
+but it is **disabled by default** (`ENABLED = false`). Using it requires an
+Apple developer token, the ShazamKit Android AAR, and implementing the identify
+call. AcoustID works without any of that.
+
 ## Tailnet access and account requests for the Android app (built Dec 18, 2026)
 
 ### What it is
