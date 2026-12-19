@@ -80,6 +80,21 @@ export function albumQueryParts(raw: string) {
   return { title: title.trim(), artist: artist.trim() };
 }
 
+/** How well a library track answers a spoken query, used to pick a variant. */
+export function scoreVoiceTrack(track: { title: string; artistName: string }, query: string) {
+  const wanted = normalizeVoiceText(query);
+  const title = normalizeVoiceText(track.title);
+  const artist = normalizeVoiceText(track.artistName);
+  if (!wanted || !title) return { points: 0, exact: false };
+  if (title === wanted) return { points: 3, exact: true };
+  if (title.includes(wanted) || wanted.includes(title)) return { points: 2, exact: false };
+  if (artist === wanted) return { points: 2, exact: false };
+  const words = wanted.split(" ").filter(Boolean);
+  const haystack = `${title} ${artist}`;
+  const related = words.length > 0 && words.every((word) => haystack.includes(word));
+  return { points: related ? 1 : 0, exact: false };
+}
+
 export function matchesAlbum(
   album: { title: string; artistName: string },
   { title, artist }: { title: string; artist: string },

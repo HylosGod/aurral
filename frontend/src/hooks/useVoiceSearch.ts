@@ -6,7 +6,12 @@ import { searchLibrary } from "../utils/api/endpoints/search.ts";
 import { buildAuthenticatedApiUrl } from "../utils/api/core.ts";
 import { firstAvailableFile, type LibraryTrack } from "../utils/libraryPageData.ts";
 import { streamQualityParams } from "../utils/streamQuality.ts";
-import { albumQueryParts, matchesAlbum, voiceQueryVariants } from "../utils/voiceQuery.ts";
+import {
+  albumQueryParts,
+  matchesAlbum,
+  scoreVoiceTrack,
+  voiceQueryVariants,
+} from "../utils/voiceQuery.ts";
 
 declare global {
   interface Window {
@@ -133,6 +138,20 @@ export function useVoiceSearch(onNoMatch: (text: string) => void) {
     [playQueue, setShuffleEnabled],
   );
 
+  const pickTrackQuery = useCallback(async (raw: string) => {
+    let best: { query: string; points: number; exact: number } | null = null;
+    for (const query of voiceQueryVariants(raw)) {
+      const results = await searchLibrary(query, { limit: 8 });
+      const scored = results.tracks.map((track) => scoreVoiceTrack(track, query));
+      const points = Math.max(0, ...scored.map((entry) => entry.points));
+      const exact = scored.filter((entry) => entry.exact).length;
+      if (!best || points > best.points || (points === best.points && exact > best.exact)) {
+        best = { query, points, exact };
+      }
+    }
+    return best && best.points > 0 ? best.query : null;
+  }, []);
+
   const handleResult = useCallback(
     async (raw: string) => {
       setListening(false);
@@ -142,14 +161,15 @@ export function useVoiceSearch(onNoMatch: (text: string) => void) {
       try {
         if (await playNamedAlbum(text)) return;
       } catch {}
-      for (const query of voiceQueryVariants(text)) {
-        try {
-          if (await startLibraryQueue({ query }, { label: `Voice search: ${query}` })) return;
-        } catch {}
-      }
+      try {
+        const query = await pickTrackQuery(text);
+        if (query && (await startLibraryQueue({ query }, { label: `Voice search: ${query}` }))) {
+          return;
+        }
+      } catch {}
       onNoMatch(text);
     },
-    [onNoMatch, playNamedAlbum, showInfo, startLibraryQueue],
+    [onNoMatch, pickTrackQuery, playNamedAlbum, showInfo, startLibraryQueue],
   );
 
   useEffect(() => {

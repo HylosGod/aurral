@@ -446,7 +446,8 @@ grants everything, while the stored flags matter for everyone else.
   example "Crooked Smile by J Cole"); the transcript is searched in the
   library and the first matching track starts playing. Naming an album (for
   example "Flower Boy by Tyler the Creator") plays that album from track one
-  in track order and turns shuffle off. If nothing matches, the words are put
+  in track order and turns shuffle off, including a single-track release.
+  Spoken numbers are also tried as digits ("one of one" finds "1 of 1"). If nothing matches, the words are put
   in the search box. It needs Google speech services on the phone, not an
   AcoustID key. The header microphone is still the fingerprint identify
   feature.

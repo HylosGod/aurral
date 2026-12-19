@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   albumQueryParts,
   matchesAlbum,
+  scoreVoiceTrack,
   voiceQueryVariants,
 } from "../../frontend/src/utils/voiceQuery.ts";
 
@@ -36,6 +37,24 @@ test("empty speech produces no queries", () => {
 
 test("spoken numbers are also tried as digits, before dropping 'by'", () => {
   assert.deepEqual(voiceQueryVariants("one on a one"), ["one on a one", "1 on a 1"]);
+});
+
+test("track scoring prefers an exact title, then an artist, and rejects unrelated rows", () => {
+  const nipsey = { title: "1 of 1", artistName: "Nipsey Hussle feat. BH" };
+  assert.deepEqual(scoreVoiceTrack(nipsey, "1 of 1"), { points: 3, exact: true });
+  assert.deepEqual(scoreVoiceTrack({ title: "One of One", artistName: "Tee Grizzley" }, "one of one"), {
+    points: 3,
+    exact: true,
+  });
+  assert.equal(scoreVoiceTrack(nipsey, "one of one").points, 0);
+  assert.deepEqual(scoreVoiceTrack({ title: "Foreword", artistName: "Tyler, The Creator" }, "Tyler the Creator"), {
+    points: 2,
+    exact: false,
+  });
+  assert.equal(
+    scoreVoiceTrack({ title: "Foreword", artistName: "Tyler, The Creator" }, "Flower Boy").points,
+    0,
+  );
 });
 
 test("an album match needs the exact title and, when named, the artist", () => {
