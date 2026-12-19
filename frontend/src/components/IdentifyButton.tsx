@@ -117,7 +117,7 @@ export function IdentifyButton() {
   return (
     <>
       <TooltipButton
-        className="app-header-link"
+        className="app-header-link app-header-identify"
         label="Identify music"
         onClick={() => {
           setOpen(true);
