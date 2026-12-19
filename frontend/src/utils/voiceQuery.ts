@@ -8,6 +8,32 @@ const LEADING_COMMAND =
 
 const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
 
+const SHORTHAND: Record<string, string> = {
+  txt: "text",
+  txts: "texts",
+  msg: "message",
+  msgs: "messages",
+  thru: "through",
+  nite: "night",
+  luv: "love",
+  boyz: "boys",
+  girlz: "girls",
+};
+const LONGHAND = Object.fromEntries(
+  Object.entries(SHORTHAND).map(([short, long]) => [long, short]),
+);
+
+const replaceWords = (value: string, map: Record<string, string>) =>
+  value.replace(/\p{L}+/gu, (word) => map[word.toLowerCase()] ?? word);
+
+export const expandAbbreviations = (value: string) => replaceWords(value, SHORTHAND);
+const contractAbbreviations = (value: string) => replaceWords(value, LONGHAND);
+
+const abbreviationVariants = (value: string) =>
+  [expandAbbreviations(value), contractAbbreviations(value)].filter(
+    (variant) => variant !== value,
+  );
+
 const NUMBER_WORDS: Record<string, string> = {
   zero: "0",
   one: "1",
@@ -51,20 +77,21 @@ export function voiceQueryVariants(raw: string) {
   if (!spoken) return [];
   const withoutCommand = collapse(spoken.replace(LEADING_COMMAND, ""));
   const withoutBy = collapse(withoutCommand.replace(/\s+by\s+/i, " "));
+  const bases = [spoken, withoutCommand, withoutBy];
   return [
-    ...new Set([
-      spoken,
-      digitizeNumberWords(spoken),
-      withoutCommand,
-      digitizeNumberWords(withoutCommand),
-      withoutBy,
-      digitizeNumberWords(withoutBy),
-    ]),
+    ...new Set(
+      bases.flatMap((base) => [
+        base,
+        ...abbreviationVariants(base),
+        digitizeNumberWords(base),
+        digitizeNumberWords(expandAbbreviations(base)),
+      ]),
+    ),
   ].filter(Boolean);
 }
 
 export const normalizeVoiceText = (value: string) =>
-  String(value)
+  expandAbbreviations(String(value))
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()

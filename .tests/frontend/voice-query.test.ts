@@ -5,6 +5,7 @@ import {
   albumQueryParts,
   coreTrackTitle,
   matchesAlbum,
+  normalizeVoiceText,
   primaryArtistName,
   scoreVoiceTrack,
   searchCandidates,
@@ -36,6 +37,16 @@ test("titles that contain 'by' still get their literal query first", () => {
 
 test("empty speech produces no queries", () => {
   assert.deepEqual(voiceQueryVariants("   "), []);
+});
+
+test("shorthand and longhand spellings are both tried", () => {
+  assert.ok(voiceQueryVariants("long text").includes("long txt"));
+  assert.ok(voiceQueryVariants("long txt").includes("long text"));
+  assert.equal(normalizeVoiceText("Long Txts"), normalizeVoiceText("long texts"));
+  assert.equal(
+    scoreVoiceTrack({ title: "long txts", artistName: "Lubalin" }, "long text").points,
+    2,
+  );
 });
 
 test("spoken numbers are also tried as digits, before dropping 'by'", () => {
