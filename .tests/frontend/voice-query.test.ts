@@ -111,6 +111,13 @@ test("track scoring prefers an exact title, then an artist, and rejects unrelate
     scoreVoiceTrack({ title: "Foreword", artistName: "Tyler, The Creator" }, "Flower Boy").points,
     0,
   );
+  assert.equal(
+    scoreVoiceTrack(
+      { title: "Longest Text Message", artistName: "Childish Gambino" },
+      "long text",
+    ).points,
+    0,
+  );
 });
 
 test("an album match needs the exact title and, when named, the artist", () => {

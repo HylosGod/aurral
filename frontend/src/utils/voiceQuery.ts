@@ -177,8 +177,8 @@ export function scoreVoiceTrack(track: { title: string; artistName: string }, qu
   if (title.includes(wanted) || wanted.includes(title)) return { points: 2, exact: false };
   if (artist === wanted) return { points: 2, exact: false };
   const words = wanted.split(" ").filter(Boolean);
-  const haystack = `${title} ${artist}`;
-  const related = words.length > 0 && words.every((word) => haystack.includes(word));
+  const wordsHeard = new Set(`${title} ${artist}`.split(" ").filter(Boolean));
+  const related = words.length > 0 && words.every((word) => wordsHeard.has(word));
   return { points: related ? 1 : 0, exact: false };
 }
 
