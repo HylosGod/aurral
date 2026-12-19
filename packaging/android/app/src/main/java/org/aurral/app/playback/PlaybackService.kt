@@ -4,19 +4,20 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
-import android.os.IBinder
+import android.os.Bundle
 import android.os.PowerManager
 import android.util.Log
+import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.MediaBrowserServiceCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
 import java.net.HttpURLConnection
@@ -36,7 +37,7 @@ import org.aurral.app.R
  * itself stays in the WebView; this service only mirrors it and forwards the
  * buttons, including the like (heart) action.
  */
-class PlaybackService : Service() {
+class PlaybackService : MediaBrowserServiceCompat() {
     private var session: MediaSessionCompat? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -85,9 +86,38 @@ class PlaybackService : Service() {
             isActive = true
         }
         session = mediaSession
+        // Wear OS and Android Auto discover controllable media apps through
+        // the browser service, so the mirror has to expose the session here.
+        setSessionToken(mediaSession.sessionToken)
+        mediaSession.setSessionActivity(openAppIntent())
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aurral:playback")
     }
+
+    override fun onGetRoot(
+        clientPackageName: String,
+        clientUid: Int,
+        rootHints: Bundle?,
+    ): BrowserRoot? = BrowserRoot(BROWSER_ROOT_ID, null)
+
+    override fun onLoadChildren(
+        parentId: String,
+        result: Result<List<MediaBrowserCompat.MediaItem>>,
+    ) {
+        // The web player owns the queue; companion devices only need the
+        // media session to drive transport controls.
+        result.sendResult(emptyList())
+    }
+
+    private fun openAppIntent(): PendingIntent =
+        PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         MediaButtonReceiver.handleIntent(session, intent)
@@ -209,14 +239,7 @@ class PlaybackService : Service() {
         }
 
     private fun buildNotification(state: State): Notification {
-        val open = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val open = openAppIntent()
         val previous = actionIntent(ACTION_PREVIOUS)
         val toggle = actionIntent(if (state.playing) ACTION_PAUSE else ACTION_PLAY)
         val next = actionIntent(ACTION_NEXT)
@@ -275,8 +298,6 @@ class PlaybackService : Service() {
         )
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
-
     override fun onDestroy() {
         scope.cancel()
         wakeLock?.takeIf { it.isHeld }?.release()
@@ -288,6 +309,7 @@ class PlaybackService : Service() {
 
     companion object {
         const val CHANNEL_ID = "playback"
+        private const val BROWSER_ROOT_ID = "aurral"
         private const val NOTIFICATION_ID = 42
         private const val ACTION_UPDATE = "org.aurral.app.playback.UPDATE"
         private const val ACTION_PLAY = "org.aurral.app.playback.PLAY"
