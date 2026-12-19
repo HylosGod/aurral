@@ -1,7 +1,11 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import { voiceQueryVariants } from "../../frontend/src/utils/voiceQuery.ts";
+import {
+  albumQueryParts,
+  matchesAlbum,
+  voiceQueryVariants,
+} from "../../frontend/src/utils/voiceQuery.ts";
 
 test("a spoken title and artist keeps the literal query first, then drops 'by'", () => {
   assert.deepEqual(voiceQueryVariants("Crooked Smile by J Cole"), [
@@ -28,4 +32,25 @@ test("titles that contain 'by' still get their literal query first", () => {
 
 test("empty speech produces no queries", () => {
   assert.deepEqual(voiceQueryVariants("   "), []);
+});
+
+test("an album match needs the exact title and, when named, the artist", () => {
+  const flowerBoy = albumQueryParts("Flower Boy by Tyler the Creator");
+  assert.deepEqual(flowerBoy, { title: "Flower Boy", artist: "Tyler the Creator" });
+  assert.equal(
+    matchesAlbum({ title: "Flower Boy", artistName: "Tyler, The Creator" }, flowerBoy),
+    true,
+  );
+  assert.equal(matchesAlbum({ title: "Flower Boy", artistName: "Prof" }, flowerBoy), false);
+  assert.equal(
+    matchesAlbum(
+      { title: "Flower Boy", artistName: "Prof" },
+      albumQueryParts("Flower Boy"),
+    ),
+    true,
+  );
+  assert.equal(
+    matchesAlbum({ title: "Flower Boy (Deluxe)", artistName: "Tyler, The Creator" }, flowerBoy),
+    false,
+  );
 });

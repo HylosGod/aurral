@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext";
-import { voiceQueryVariants } from "../utils/voiceQuery.ts";
+import { getLibraryPage } from "../utils/api/endpoints/library.ts";
+import { searchLibrary } from "../utils/api/endpoints/search.ts";
+import { buildAuthenticatedApiUrl } from "../utils/api/core.ts";
+import { firstAvailableFile, type LibraryTrack } from "../utils/libraryPageData.ts";
+import { streamQualityParams } from "../utils/streamQuality.ts";
+import { albumQueryParts, matchesAlbum, voiceQueryVariants } from "../utils/voiceQuery.ts";
 
 declare global {
   interface Window {
@@ -11,17 +16,122 @@ declare global {
   }
 }
 
+type VoiceAlbum = Awaited<ReturnType<typeof searchLibrary>>["albums"][number];
+
+const firstText = (...values: (string | null | undefined)[]) =>
+  values.find((value) => Boolean(value)) ?? "";
+
+const firstValue = <T,>(...values: (T | null | undefined)[]): T | null =>
+  values.find((value): value is T => value != null) ?? null;
+
+const positiveNumber = (value: unknown) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+const albumTrackStreamUrl = (
+  file: NonNullable<ReturnType<typeof firstAvailableFile>>,
+  albumId: string,
+  trackId: string | number,
+) => {
+  if (file.previewUrl) return file.previewUrl;
+  return buildAuthenticatedApiUrl(
+    `/library/stream/${encodeURIComponent(albumId)}/${encodeURIComponent(trackId)}`,
+    streamQualityParams(),
+  );
+};
+
+const toPlayableAlbumTrack = (track: LibraryTrack, album: VoiceAlbum, albumId: string) => {
+  // File rows carry the numeric album id; the search result carries it as a
+  // string, and firstAvailableFile compares strictly.
+  const numericAlbumId = Number(albumId);
+  const file = firstAvailableFile(
+    track,
+    Number.isSafeInteger(numericAlbumId) ? numericAlbumId : albumId,
+  );
+  if (!file) return null;
+  return {
+    id: track.id,
+    title: track.title,
+    artist: firstText(track.artistName, album.artistName),
+    album: album.title,
+    artwork: firstText(track.artworkUrl, album.coverUrl),
+    artworkSource: track.artworkUrl ? "track" : "album",
+    src: albumTrackStreamUrl(file, albumId, track.id),
+    streamFormat: firstValue(file.format),
+    quality: firstValue(file.quality),
+    libraryTrackId: track.id,
+    libraryAlbumId: albumId,
+    trackMbid: firstValue(track.mbid),
+    albumMbid: null,
+    artistMbid: firstValue(album.artistMbid),
+    durationMs: positiveNumber(file.durationMs),
+    recordHistory: true,
+  };
+};
+
+const albumTracks = async (albumId: string) => {
+  const tracks: LibraryTrack[] = [];
+  for (let page = 1; ; page += 1) {
+    const result = await getLibraryPage({
+      kind: "tracks",
+      albumId,
+      page,
+      pageSize: 100,
+      availableOnly: false,
+      sort: "album",
+      direction: "asc",
+    });
+    tracks.push(...result.tracks);
+    if (!result.hasMore || result.tracks.length === 0) break;
+  }
+  return tracks;
+};
+
 /**
  * Voice search for the Android shell. The native side runs the platform speech
- * recognizer and calls __aurralVoiceResult with the transcript. The transcript
- * is then played through the normal library queue, falling back to the search
- * box when nothing matches.
+ * recognizer and calls __aurralVoiceResult with the transcript. A named album
+ * plays from its first track in track order; otherwise the transcript is played
+ * through the normal library queue, falling back to the search box.
  */
 export function useVoiceSearch(onNoMatch: (text: string) => void) {
-  const { startLibraryQueue } = useAudioQueueActions();
+  const { playQueue, setShuffleEnabled, startLibraryQueue } = useAudioQueueActions();
   const { showError, showInfo } = useToast();
   const [listening, setListening] = useState(false);
   const available = typeof window !== "undefined" && window.AurralVoice !== undefined;
+
+  const playNamedAlbum = useCallback(
+    async (raw: string) => {
+      for (const variant of voiceQueryVariants(raw)) {
+        const parts = albumQueryParts(variant);
+        if (!parts.title) continue;
+        const query = [parts.title, parts.artist].filter(Boolean).join(" ");
+        const results = await searchLibrary(query, { limit: 8 });
+        const album = results.albums.find((candidate) => matchesAlbum(candidate, parts));
+        const albumId = album?.libraryId;
+        if (!album || !albumId) continue;
+        const playable = (await albumTracks(albumId))
+          .map((track) => toPlayableAlbumTrack(track, album, albumId))
+          .filter((track) => track !== null);
+        // A single or two-track release is more likely a song match; let the
+        // track queue handle those.
+        if (playable.length < 3) continue;
+        // An explicitly named album plays from track one in order, even if
+        // shuffle was left on from a previous queue.
+        setShuffleEnabled(false);
+        const started = playQueue(playable, {
+          source: {
+            type: "voice-search",
+            id: `album:${album.libraryId}`,
+            label: `Album: ${album.title}`,
+          },
+        });
+        if (started) return true;
+      }
+      return false;
+    },
+    [playQueue, setShuffleEnabled],
+  );
 
   const handleResult = useCallback(
     async (raw: string) => {
@@ -29,6 +139,9 @@ export function useVoiceSearch(onNoMatch: (text: string) => void) {
       const text = String(raw).trim();
       if (!text) return;
       showInfo(`Heard: ${text}`);
+      try {
+        if (await playNamedAlbum(text)) return;
+      } catch {}
       for (const query of voiceQueryVariants(text)) {
         try {
           if (await startLibraryQueue({ query }, { label: `Voice search: ${query}` })) return;
@@ -36,7 +149,7 @@ export function useVoiceSearch(onNoMatch: (text: string) => void) {
       }
       onNoMatch(text);
     },
-    [onNoMatch, showInfo, startLibraryQueue],
+    [onNoMatch, playNamedAlbum, showInfo, startLibraryQueue],
   );
 
   useEffect(() => {

@@ -15,3 +15,34 @@ export function voiceQueryVariants(raw: string) {
   const withoutBy = collapse(withoutCommand.replace(/\s+by\s+/i, " "));
   return [...new Set([spoken, withoutCommand, withoutBy])].filter(Boolean);
 }
+
+export const normalizeVoiceText = (value: string) =>
+  String(value)
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/** "Flower Boy by Tyler the Creator" -> album title and artist hint. */
+export function albumQueryParts(raw: string) {
+  const text = collapse(String(raw));
+  const match = /^(.*?)\s+by\s+(.*)$/i.exec(text);
+  if (!match) return { title: text, artist: "" };
+  const [, title = "", artist = ""] = match;
+  return { title: title.trim(), artist: artist.trim() };
+}
+
+export function matchesAlbum(
+  album: { title: string; artistName: string },
+  { title, artist }: { title: string; artist: string },
+) {
+  const albumTitle = normalizeVoiceText(album.title);
+  if (!albumTitle || albumTitle !== normalizeVoiceText(title)) return false;
+  if (!artist) return true;
+  const albumArtist = normalizeVoiceText(album.artistName);
+  const wanted = normalizeVoiceText(artist);
+  return Boolean(
+    albumArtist && wanted && (albumArtist.includes(wanted) || wanted.includes(albumArtist)),
+  );
+}
