@@ -30,15 +30,20 @@ const titleMatches = (candidate: string, title: string) => {
 const fetchUnified = (query: string) => queryClient.fetchQuery(unifiedSearchQuery(query, 5));
 type UnifiedResults = Awaited<ReturnType<typeof fetchUnified>>;
 
-const topTitle = (results: UnifiedResults) => {
-  const top = results.top;
-  return top?.type === "track" || top?.type === "album" ? top.title : "";
-};
+const sameSong = (candidateTitle: string, candidateArtist: string, title: string, artist: string) =>
+  titleMatches(candidateTitle, title) && (!artist || titleMatches(candidateArtist, artist));
 
-const trackFound = (results: UnifiedResults, title: string) =>
-  titleMatches(topTitle(results), title) ||
-  results.tracks.some((track) => titleMatches(track.title, title)) ||
-  results.albums.some((album) => titleMatches(album.title, title));
+const trackFound = (results: UnifiedResults, title: string, artist: string) => {
+  const top = results.top;
+  const topMatch =
+    (top?.type === "track" || top?.type === "album") &&
+    sameSong(top.title, top.artistName, title, artist);
+  return (
+    Boolean(topMatch) ||
+    results.tracks.some((track) => sameSong(track.title, track.artistName, title, artist)) ||
+    results.albums.some((album) => sameSong(album.title, album.artistName, title, artist))
+  );
+};
 
 const artistFound = (results: UnifiedResults, artist: string) =>
   results.artists.some((candidate) => titleMatches(candidate.name, artist)) ||
@@ -48,7 +53,11 @@ const candidateFound = (
   results: UnifiedResults,
   candidate: ReturnType<typeof searchCandidates>[number],
   title: string,
-) => (candidate.artist ? artistFound(results, candidate.artist) : trackFound(results, title));
+  artist: string,
+) =>
+  candidate.artist
+    ? artistFound(results, candidate.artist)
+    : trackFound(results, title, artist);
 
 /** Pick the first candidate query whose results actually contain the song or artist. */
 async function searchQueryFor(match: IdentifyMatch) {
@@ -60,7 +69,9 @@ async function searchQueryFor(match: IdentifyMatch) {
   });
   for (const candidate of candidates) {
     try {
-      if (candidateFound(await fetchUnified(candidate.query), candidate, title)) {
+      if (
+        candidateFound(await fetchUnified(candidate.query), candidate, title, match.artistName)
+      ) {
         return candidate.query;
       }
     } catch {}
