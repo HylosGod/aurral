@@ -81,7 +81,9 @@ import {
 } from "../aurralHistoryService.ts";
 
 export const POLL_SECONDS = 15;
-const POLL_LIMIT_MS = 24 * 60 * 60 * 1000;
+// A download that never finishes must not hold one of the few pipeline slots
+// for a whole day: three stuck albums were starving everything else.
+const POLL_LIMIT_MS = 2 * 60 * 60 * 1000;
 const MAX_ALBUM_CANDIDATES = 5;
 const FILED_FALLBACK_SCAN = 8;
 const FILED_GIVE_UP = 16;
@@ -974,7 +976,7 @@ async function pollPendingSource(
   const status = await readStatus(checked, source, source.status, directory);
   const expired = Date.now() - pollingSince >= POLL_LIMIT_MS;
   if ("unreadPolls" in status) {
-    if (expired) throw new DownloadSourceError("didn't finish the download within a day");
+    if (expired) throw new DownloadSourceError("didn't finish the download within two hours");
     return { ...checked, phase: "poll", pollingSince, ...status, delaySeconds: POLL_SECONDS };
   }
   const current = { ...checked, unreadPolls: 0 };
@@ -983,7 +985,7 @@ async function pollPendingSource(
     return null;
   }
   if (!status.done) {
-    if (expired) throw new DownloadSourceError("didn't finish the download within a day");
+    if (expired) throw new DownloadSourceError("didn't finish the download within two hours");
     return { ...current, phase: "poll", pollingSince, delaySeconds: POLL_SECONDS };
   }
   return handleCompletedPollStatus(current, source, job, status, directory, pollingSince);

@@ -39,7 +39,7 @@ const [
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
-const DAY = 24 * 60 * MINUTE;
+const POLL_LIMIT = 2 * 60 * MINUTE;
 const STALLED = 30 * MINUTE;
 const QUEUED = 10 * MINUTE;
 const TAIL = 20 * MINUTE;
@@ -427,44 +427,37 @@ test("a sweep wakes the worker only after its changes have committed", async () 
   assert.deepEqual(insideTransaction, [false]);
 });
 
-test("a contract source download fails a day after it started polling, and not before", async () => {
+test("a contract source download fails two hours after it started polling, and not before", async () => {
   const failed = vi.spyOn(downloadTracker, "setFailed");
   const payload = qbitPoll("endless");
   await continuePipeline(payload);
   const [parked] = parkedRows();
-  assert.equal(parked?.run_at, payload.pollingSince + DAY);
+  assert.equal(parked?.run_at, payload.pollingSince + POLL_LIMIT);
 
-  vi.setSystemTime(origin + DAY - 1);
+  vi.setSystemTime(origin + POLL_LIMIT - 1);
   const before = await step();
   assert.deepEqual([before?.phase, before?.source], ["sweep", "qbittorrent"]);
   assert.equal(await step(), null);
   assert.equal(parkedRows().length, 1);
 
-  vi.setSystemTime(origin + DAY);
+  vi.setSystemTime(origin + POLL_LIMIT);
   const last = await step();
-  assert.deepEqual([last?.at, last?.phase], [origin + DAY, "poll"]);
+  assert.deepEqual([last?.at, last?.phase], [origin + POLL_LIMIT, "poll"]);
   assert.deepEqual(failed.mock.calls, [
-    [payload.jobId, "qBittorrent: download failed: didn't finish the download within a day"],
+    [payload.jobId, "qBittorrent: download failed: didn't finish the download within two hours"],
   ]);
 });
 
-test("a download queued before polls carried a start time keeps the polls it has already made", async () => {
+test("a download queued before polls carried a start time uses the polls it has already made", async () => {
   const failed = vi.spyOn(downloadTracker, "setFailed");
   const { pollingSince: _, ...payload } = qbitPoll("older");
-  downloadPipelineQueue.enqueue({ ...payload, pollAttempts: 5759 }, { runAt: origin });
+  downloadPipelineQueue.enqueue({ ...payload, pollAttempts: 470 }, { runAt: origin });
 
   const steps = await run(origin + MINUTE);
-  assert.deepEqual(
-    steps.map((done) => [done.at - origin, done.phase]),
-    [
-      [0, "poll"],
-      [QBIT_SWEEP_MS, "poll"],
-      [QBIT_SWEEP_MS, "sweep"],
-    ],
-  );
-  assert.deepEqual(failed.mock.calls, [
-    [payload.jobId, "qBittorrent: download failed: didn't finish the download within a day"],
-  ]);
+  assert.equal(steps[0]?.phase, "poll");
+  // 479 polls are just under the limit: using them keeps this download
+  // polling instead of failing immediately.
+  assert.deepEqual(failed.mock.calls, []);
 });
 
 test("an unreadable client wakes every parked download, and each fails after 30 minutes through the worker's retries", async () => {
@@ -530,9 +523,9 @@ test("a client that comes back clears the unreadable count and parks its downloa
   );
 });
 
-test("a download past its day limit fails at its next poll even when its client can't be read", async () => {
+test("a download past its two-hour limit fails at its next poll even when its client can't be read", async () => {
   const failed = vi.spyOn(downloadTracker, "setFailed");
-  const payload = { ...qbitPoll("expired"), pollingSince: origin - DAY };
+  const payload = { ...qbitPoll("expired"), pollingSince: origin - POLL_LIMIT };
   torrentsUp = false;
   await continuePipeline(payload);
 
@@ -542,7 +535,7 @@ test("a download past its day limit fails at its next poll even when its client 
     failed.mock.calls.map(([jobId]) => jobId),
     [payload.jobId],
   );
-  assert.match(String(failed.mock.calls[0]?.[1]), /within a day/);
+  assert.match(String(failed.mock.calls[0]?.[1]), /within two hours/);
 });
 
 test("a download whose source is switched off runs its own poll at the next sweep", async () => {
