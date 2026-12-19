@@ -350,6 +350,7 @@ function AccountRequestsGroup() {
           label={request.username}
           help={
             [
+              request.email ? `Email: ${request.email}` : "No email address",
               request.note,
               request.userAgent,
               request.ipAddress,

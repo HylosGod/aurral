@@ -1461,6 +1461,26 @@ const storeCleanReplacementRestrictions: Migration = (db) => {
   }
 };
 
+// Password recovery: an email address captured at sign-up is used to mail a
+// temporary password when an admin resets an account, and for occasional
+// maintenance notices. A reset forces the person to pick a new password on
+// their next sign-in.
+const addPasswordRecovery: Migration = (db) => {
+  const userColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('users') WHERE name = ?",
+  );
+  if (!userColumn.get("email")) db.exec("ALTER TABLE users ADD COLUMN email TEXT");
+  if (!userColumn.get("must_change_password")) {
+    db.exec("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0");
+  }
+  const requestColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('registration_requests') WHERE name = ?",
+  );
+  if (!requestColumn.get("email")) {
+    db.exec("ALTER TABLE registration_requests ADD COLUMN email TEXT");
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1524,6 +1544,7 @@ export const migrations: Migration[] = [
   addRegistrationRequests,
   captureRegistrationRequestOrigin,
   addAccessRequests,
+  addPasswordRecovery,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

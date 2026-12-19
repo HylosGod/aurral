@@ -791,6 +791,8 @@ export interface UsersRow {
   api_key: string | null;
   api_key_hash: string | null;
   blend: number;
+  email: string | null;
+  must_change_password: number;
 }
 
 export interface WrappedReportsRow {

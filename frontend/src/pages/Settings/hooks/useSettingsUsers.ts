@@ -31,6 +31,16 @@ export async function deleteUser(id: number) {
   void refreshUsers();
 }
 
+/** Admin password reset: sets a temporary password (mailed to the user's
+ *  address when possible) and forces a new one on their next sign-in. */
+export async function resetUserPassword(id: number) {
+  const result = await parseResponse(
+    usersClient[":id"]["reset-password"].$post({ param: { id: String(id) } }),
+  );
+  void refreshUsers();
+  return result;
+}
+
 export type RegistrationRequest = InferResponseType<
   (typeof usersClient)["registration-requests"]["$get"],
   200

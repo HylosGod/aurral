@@ -27,6 +27,13 @@ read what runs before they run it. That applies to the server and to the APK.
   sign-in page; admins approve or deny from anywhere (Settings > Users, with
   an inbox notification and an Android notification), and never handle the
   password (it is hashed on arrival).
+- **Password recovery and maintenance email**: account requests capture a
+  required email address; an admin's **Reset password** sets a one-time
+  temporary password, ends that account's sessions, emails the temporary
+  password to the address on file and forces the person to choose a new
+  password at their next sign-in. The same addresses receive maintenance
+  notices an admin deliberately sends. Needs an SMTP server configured under
+  Settings > Notifications > Email.
 - **Listen and identify**: a short clip from the microphone is fingerprinted
   (AcoustID) and matched against your library.
 - **Bring-your-own Beets**: live Beets worker, outside index, ID correction,
@@ -516,3 +523,116 @@ is admin-only on stock.
 
 The app repo's `TAILNET.md` (github.com/HylosGod/aurral-android) has the
 matching app-side walkthrough, sanitized template code and troubleshooting.
+
+## Password recovery and maintenance email (built Dec 18, 2026)
+
+### What it is
+
+- **Email on the account**: "Need an account? Request one" on the sign-in
+  page now requires an email address (trimmed and stored lowercase). It is
+  used only to email a temporary password when an admin resets the account,
+  and for occasional server maintenance notices. The form says so next to
+  the field. When an admin approves the request, the email is copied onto
+  the new user. Admin-created users may leave email blank, and an admin can
+  add or change it under Settings > Users > (person) > Email.
+- **Admin resets a password**: Settings > Users > (person) > **Forgot
+  password?** > **Reset password** (needs a recent admin sign-in, like other
+  sensitive user edits). The server:
+  1. generates a random 14-character temporary password (no `0`/`O` or
+     `1`/`l`/`I`, so it can be read aloud without mistakes);
+  2. sets it as the account's password and marks the account **must choose a
+     new password**;
+  3. ends every session of that account everywhere;
+  4. if SMTP is set up and the account has an email address, emails the
+     temporary password to that address.
+  The reset card always shows the temporary password and whether the email
+  was sent. If no address is on file, email is not configured or sending
+  fails, copy the temporary password from the card and give it to the person
+  yourself - the forced change still applies.
+- **Forced change on next sign-in**: signing in with the temporary password
+  (on the web, or in the Android app) shows a full-screen **Choose a new
+  password** page that cannot be skipped. The person enters the temporary
+  password and their own new password twice (at least 8 characters, different
+  from the temporary one). The server keeps that sign-in session, ends any
+  other sessions of the account, clears the forced-change flag and loads
+  Aurral signed in. The temporary password stops working.
+- **Normal password change**: changing your own password from Settings still
+  ends all of your sessions, as before; sign in again with the new one.
+- **Maintenance notices**: Settings > Notifications > Email > **Maintenance
+  notice** sends a subject and message to every active user who has an email
+  address on file. The result reports how many were sent and how many
+  failed. Use it for planned downtime or changes people must act on - not
+  routine chatter.
+
+### Mail server setup (on the server)
+
+1. Open Settings > Notifications > **Email**.
+2. Turn on **Use email** and fill in:
+   - **Server address**: your SMTP host, for example `smtp.example.com`.
+   - **Port**: `587` is the usual choice (plain connection upgraded with
+     STARTTLS when the server offers it). Use `465` with **Implicit TLS**
+     on for servers that require TLS from the start.
+   - **Username** and **Password**: the mailbox login. Leave both blank only
+     if your mail server allows sending without sign-in. If your provider
+     has two-factor sign-in (Gmail, Fastmail, etc.), create an app password
+     and use that.
+   - **From address** (required): the address messages appear to come from,
+     e.g. `aurral@example.com`. **From name** is optional.
+3. Press **Save**.
+4. Under **Test**, type your own address and press **Send test email**.
+   **Done means:** the message arrives in your inbox. If it does not, the
+   error shown under the button is the mail server's reply; correct the
+   server, port, TLS or password and try again.
+
+The SMTP password is encrypted at rest with the server's settings key and is
+never sent back to any browser (the password field only reports that one is
+saved). Email contents never include the server's secrets.
+
+### Using it with a stock (non-fork) server
+
+Stock Aurral has no **Email** settings page, no admin reset endpoint and no
+forced-change flag, so none of these screens appear. The Android app still
+connects and signs in normally; its forced-change detector is app-side and
+simply never triggers on a stock server. On stock servers use the existing
+password controls (or the server CLI) instead.
+
+### Walkthrough: reset a forgotten password end to end
+
+Every address and name below is a placeholder.
+
+1. On the server, complete **Mail server setup** above and send a test email.
+2. Settings > Users > pick the person (for example `alex`) > **Forgot
+   password?** > **Reset password**. Confirm the recent-sign-in prompt if
+   asked.
+3. **Done means:** the card shows a temporary password and "Emailed: Yes" /
+   "Sent to alex@example.com". (If it says No, share the temporary password
+   on the card with them instead.)
+4. Alex opens the server sign-in page or the Android app and signs in with
+   that temporary password.
+5. **Done means:** a **Choose a new password** page appears instead of the
+   library. Alex enters the temporary password, then the new password twice,
+   and presses **Save new password**.
+6. **Done means:** Discover opens signed in. On the Android app, if Alex uses
+   fingerprint unlock, the saved login has been replaced with the new
+   password automatically (same username); the temporary password is never
+   kept for fingerprint unlock.
+7. Sign in again with the new password on another device to confirm; it
+   works. The temporary password is rejected.
+
+### Where it lives in the code
+
+- Server: `backend/services/mail.ts` (SMTP settings, temp password, email
+  content), migration `addPasswordRecovery` (adds `users.email`,
+  `users.must_change_password`, `registration_requests.email`),
+  `backend/routes/auth.ts` (request email, `mustChangePassword` in sign-in
+  responses), `backend/routes/users.ts` (email fields, reset endpoint,
+  forced-change handling in `POST /api/users/me/password`),
+  `backend/routes/settings/index.ts` (`POST /api/settings/mail/test`,
+  `POST /api/settings/maintenance-email`).
+- Web UI: `frontend/src/pages/Login.tsx` (required email on account
+  requests), `frontend/src/pages/ChangePassword.tsx` (forced-change screen),
+  `frontend/src/App.tsx` (auth gate), `frontend/src/pages/Settings/sections/
+  EmailDetail.tsx` and `UsersSection.tsx`/`users/UserPages.tsx`.
+- Android: `AurralWebScreen.kt` detects the forced-change page and keeps the
+  chosen new password in memory until the page moves on while signed in;
+  `AurralApp.kt` then replaces the saved fingerprint login's password.

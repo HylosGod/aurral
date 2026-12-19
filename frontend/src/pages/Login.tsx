@@ -604,6 +604,7 @@ function LoginRequestAccount() {
   const [open, setOpen] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -618,7 +619,7 @@ function LoginRequestAccount() {
       const response = await apiFetch("/api/auth/register-request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, note: note || undefined }),
+        body: JSON.stringify({ username, password, email, note: note || undefined }),
       });
       const data = (await response.json().catch(() => null)) as {
         error?: unknown;
@@ -631,6 +632,7 @@ function LoginRequestAccount() {
       setMessage(String(data?.message || "Request sent. An admin has to approve it."));
       setUsername("");
       setPassword("");
+      setEmail("");
       setNote("");
     } catch {
       setError("Could not send the request");
@@ -675,6 +677,25 @@ function LoginRequestAccount() {
             onChange={(event) => setPassword(event.target.value)}
           />
         </div>
+        <div className="login-field">
+          <input
+            className="login-input"
+            type="email"
+            placeholder="Email"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </div>
+        <p className="login-note">
+          Your email is only used to reset your password if you forget it, and for occasional
+          server maintenance notices.
+        </p>
         <div className="login-field">
           <input
             className="login-input"

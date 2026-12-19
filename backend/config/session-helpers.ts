@@ -42,6 +42,7 @@ const toUserPayload = (user: ReturnType<typeof userOps.getUserAuthById>) => {
     username: user.username,
     role: user.role,
     permissions: user.permissions,
+    mustChangePassword: user.mustChangePassword === true,
   };
 };
 
@@ -122,6 +123,17 @@ export const deleteSession = (token: string | null) => {
 export const deleteSessionsByUserId = (userId: number) => {
   const result = deleteSessionsByUserIdStmt.run(Number(userId));
   return result.changes;
+};
+
+/** End every session of this user except the one holding keepToken. */
+export const deleteOtherUserSessions = (userId: number, keepToken: string | null) => {
+  const keep = getSessionByToken(keepToken)?.id ?? null;
+  let removed = 0;
+  for (const session of listUserSessions(userId)) {
+    if (session.id === keep) continue;
+    if (deleteUserSession(userId, session.id)) removed += 1;
+  }
+  return removed;
 };
 
 export const cleanExpiredSessions = () => {

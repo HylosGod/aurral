@@ -29,7 +29,7 @@ export type CredentialRequest = ProxyRequest & {
 type ResolvableUser = Pick<
   UserRecord,
   "id" | "username" | "role" | "permissions" | "status" | "isProtected" | "roleSource"
->;
+> & { mustChangePassword?: boolean };
 
 const safeCompare = (a: unknown, b: unknown) => {
   const bufA = Buffer.from(String(a));
@@ -281,6 +281,7 @@ export function toResolvedUser(user: ResolvableUser | null) {
     status: user.status || "active",
     isProtected: !!user.isProtected,
     roleSource: user.roleSource || "local",
+    ...(user.mustChangePassword === true && { mustChangePassword: true }),
   };
 }
 
@@ -292,6 +293,7 @@ const toSessionUser = (session: ReturnType<typeof getSessionByToken>) => {
     username: baseUser.username,
     role: baseUser.role,
     permissions: buildPermissions(baseUser.role, baseUser.permissions),
+    ...(baseUser.mustChangePassword === true && { mustChangePassword: true }),
   };
 };
 

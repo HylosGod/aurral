@@ -46,6 +46,7 @@
     "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/proxy-addr": "^2.0.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

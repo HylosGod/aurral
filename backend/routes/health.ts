@@ -237,7 +237,7 @@ type BootstrapPayload = {
   onboardingRequired: boolean;
   dateTimeFormat: string;
   token?: string;
-  user?: Pick<RequestUser, "id" | "username" | "role" | "permissions">;
+  user?: Pick<RequestUser, "id" | "username" | "role" | "permissions" | "mustChangePassword">;
   authUser?: string;
   proxyLogoutUrl?: string | null;
   rootFolderConfigured?: boolean;
@@ -263,11 +263,14 @@ function applySignedInBootstrap(
   currentUser: NonNullable<ReturnType<typeof resolveRequestUser>>,
   settings: ReturnType<typeof dbOps.getSettings>,
 ) {
+  const mustChangePassword =
+    (currentUser as { mustChangePassword?: boolean }).mustChangePassword === true;
   payload.user = {
     id: currentUser.id,
     username: currentUser.username,
     role: currentUser.role,
     permissions: currentUser.permissions,
+    ...(mustChangePassword && { mustChangePassword: true }),
   };
   payload.authUser = currentUser.username;
   const wrapped = currentUser.id > 0 ? wrappedSeason(APP_VERSION) : null;

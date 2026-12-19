@@ -209,6 +209,10 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     },
     News: { item: "news", keywords: "RSS articles feeds discovery" },
     Webhooks: "HTTP callbacks headers body events Gotify push ntfy Discord",
+    Email: {
+      item: "email",
+      keywords: "SMTP mail server password reset forgot password maintenance notice announce",
+    },
   },
   plugins: {
     Installed: "add-ons extensions integrations download sources playlist actions updates",

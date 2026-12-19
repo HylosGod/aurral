@@ -60,6 +60,7 @@ import { websocketService } from "../services/websocketService.ts";
 import { appOrigin } from "../middleware/security.ts";
 import { isErrorStatus } from "./shared/errorStatus.ts";
 import { asAppError, type AppError } from "../../lib/errors.ts";
+import { cleanEmail } from "../services/mail.ts";
 
 const bearerToken = <E extends AppEnv>(c: Context<E>) => {
   const header = c.req.header("authorization") || "";
@@ -110,6 +111,7 @@ const pairBody = v.object({ code: v.string() });
 const registerRequestBody = v.object({
   username: v.pipe(v.string(), v.trim(), v.minLength(2), v.maxLength(64)),
   password: v.pipe(v.string(), v.minLength(8), v.maxLength(200)),
+  email: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(254))),
   note: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(300))),
 });
 const connectExchangeBody = v.object({
@@ -144,6 +146,7 @@ const signedIn = <E extends AppEnv>(
       username: user.username,
       role: user.role,
       permissions: buildPermissions(user.role, user.permissions),
+      ...(user.mustChangePassword === true && { mustChangePassword: true }),
     },
   };
 };
@@ -209,13 +212,32 @@ export default new Hono<AppEnv>()
       if (!strength.valid) {
         return c.json({ error: strength.error || "Password is too weak" }, 400);
       }
+      // The address is where a password reset (and occasional maintenance
+      // notices) go, so an account request without one cannot be recovered.
+      const email = cleanEmail(body.email);
+      if (!email.ok) return c.json({ error: email.error }, 400);
+      if (!email.value) {
+        return c.json(
+          { error: "Add your email address - it is only used for password resets and server notices" },
+          400,
+        );
+      }
       // A device already approved onto the tailnet does not need a second
       // approval for its account (server setting, off by default).
       const { isTailnetAddress, readTailnetConfig } = await import(
         "../fork/tailnet/accessRequests.ts"
       );
       if (readTailnetConfig().autoApproveAccounts && isTailnetAddress(c.var.clientIp)) {
-        const created = userOps.createUser(username, hashPassword(body.password), "user");
+        const created = userOps.createUser(
+          username,
+          hashPassword(body.password),
+          "user",
+          null,
+          true,
+          false,
+          null,
+          email.value,
+        );
         if (!created) return c.json({ error: "Failed to create user" }, 500);
         return c.json(
           {
@@ -235,12 +257,13 @@ export default new Hono<AppEnv>()
       }
       const inserted = db
         .prepare(
-          `INSERT INTO registration_requests (username, password_hash, note, created_at, user_agent, ip_address)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO registration_requests (username, password_hash, email, note, created_at, user_agent, ip_address)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           username,
           hashPassword(body.password),
+          email.value,
           body.note || null,
           Date.now(),
           c.req.header("user-agent") || null,
