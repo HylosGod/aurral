@@ -7,9 +7,9 @@ import { ModalBackdrop } from "./ModalBackdrop";
 import RouteLink from "./RouteLink";
 import TooltipButton from "./TooltipButton";
 
-const MAX_SECONDS = 45;
-const FIRST_ATTEMPT_SECONDS = 6;
-const ATTEMPT_EVERY_SECONDS = 6;
+const MAX_SECONDS = 30;
+const FIRST_ATTEMPT_SECONDS = 5;
+const ATTEMPT_EVERY_SECONDS = 5;
 
 type Phase = "idle" | "listening" | "matching" | "done" | "error";
 

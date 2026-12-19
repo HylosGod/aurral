@@ -434,8 +434,8 @@ grants everything, while the stored flags matter for everyone else.
 ### Where the controls are
 
 - **Song recognition:** the microphone button in the server UI's top header.
-  It records up to 45 seconds, checks the audio about every 6 seconds, and
-  stops as soon as a song is recognized.
+  It records for at most 30 seconds, checks the audio about every 5 seconds,
+  and stops as soon as a song is recognized.
 - **Voice search (Android app):** the microphone inside the search box. It
   uses Android's speech recognizer, not song recognition.
 - **AcoustID:** Settings > **Metadata providers** > **AcoustID**. The keys
