@@ -103,12 +103,15 @@ export const primaryArtistName = (value: string) => {
   );
 };
 
+export type SearchCandidate = { query: string; artist?: string };
+
 /**
- * Search queries to try for a recognized track, in order. The lead artist
- * comes first (a collaboration is still the lead's song), then the full
- * credit (a band like Earth, Wind & Fire is one artist), then the title.
+ * Search candidates for a recognized track, in order. The lead artist comes
+ * first (a collaboration is still the lead's song), then the full credit (a
+ * band like Earth, Wind & Fire is one artist), then the title, and finally the
+ * artist alone so a track missing from every provider still opens a catalog.
  */
-export function searchCandidateQueries({
+export function searchCandidates({
   title,
   artistName,
   libraryArtistName,
@@ -116,19 +119,25 @@ export function searchCandidateQueries({
   title: string;
   artistName: string;
   libraryArtistName?: string | null;
-}) {
+}): SearchCandidate[] {
   const core = coreTrackTitle(title);
   const fullArtist = String(libraryArtistName || artistName || "").trim();
   const leadArtist = primaryArtistName(fullArtist);
-  return [
-    ...new Set(
-      [
-        [leadArtist, core].filter(Boolean).join(" "),
-        [fullArtist, core].filter(Boolean).join(" "),
-        core,
-      ].filter(Boolean),
-    ),
+  const candidates: SearchCandidate[] = [
+    { query: [leadArtist, core].filter(Boolean).join(" ") },
+    { query: [fullArtist, core].filter(Boolean).join(" ") },
+    { query: core },
+    ...(leadArtist ? [{ query: leadArtist, artist: leadArtist }] : []),
+    ...(fullArtist && fullArtist !== leadArtist
+      ? [{ query: fullArtist, artist: fullArtist }]
+      : []),
   ];
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    if (!candidate.query || seen.has(candidate.query)) return false;
+    seen.add(candidate.query);
+    return true;
+  });
 }
 
 /** How well a library track answers a spoken query, used to pick a variant. */

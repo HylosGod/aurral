@@ -8,7 +8,7 @@ import { unifiedSearchQuery } from "../utils/api/endpoints/search.ts";
 import {
   coreTrackTitle,
   normalizeVoiceText,
-  searchCandidateQueries,
+  searchCandidates,
 } from "../utils/voiceQuery.ts";
 import { DotLoader } from "./DotLoader";
 import { Mic } from "./icons";
@@ -27,29 +27,45 @@ const titleMatches = (candidate: string, title: string) => {
   return Boolean(left && right && (left.includes(right) || right.includes(left)));
 };
 
-/** Pick the first candidate query whose results actually contain the song. */
+const fetchUnified = (query: string) => queryClient.fetchQuery(unifiedSearchQuery(query, 5));
+type UnifiedResults = Awaited<ReturnType<typeof fetchUnified>>;
+
+const topTitle = (results: UnifiedResults) => {
+  const top = results.top;
+  return top?.type === "track" || top?.type === "album" ? top.title : "";
+};
+
+const trackFound = (results: UnifiedResults, title: string) =>
+  titleMatches(topTitle(results), title) ||
+  results.tracks.some((track) => titleMatches(track.title, title)) ||
+  results.albums.some((album) => titleMatches(album.title, title));
+
+const artistFound = (results: UnifiedResults, artist: string) =>
+  results.artists.some((candidate) => titleMatches(candidate.name, artist)) ||
+  (results.top?.type === "artist" && titleMatches(results.top.name, artist));
+
+const candidateFound = (
+  results: UnifiedResults,
+  candidate: ReturnType<typeof searchCandidates>[number],
+  title: string,
+) => (candidate.artist ? artistFound(results, candidate.artist) : trackFound(results, title));
+
+/** Pick the first candidate query whose results actually contain the song or artist. */
 async function searchQueryFor(match: IdentifyMatch) {
   const title = coreTrackTitle(match.title);
-  const candidates = searchCandidateQueries({
+  const candidates = searchCandidates({
     title: match.title,
     artistName: match.artistName,
     libraryArtistName: match.library?.artistName,
   });
-  for (const query of candidates) {
+  for (const candidate of candidates) {
     try {
-      const results = await queryClient.fetchQuery(unifiedSearchQuery(query, 5));
-      const top = results.top;
-      const topTitle = top?.type === "track" || top?.type === "album" ? top.title : "";
-      if (
-        titleMatches(topTitle, title) ||
-        results.tracks.some((track) => titleMatches(track.title, title)) ||
-        results.albums.some((album) => titleMatches(album.title, title))
-      ) {
-        return query;
+      if (candidateFound(await fetchUnified(candidate.query), candidate, title)) {
+        return candidate.query;
       }
     } catch {}
   }
-  return candidates[0] ?? title;
+  return candidates[0]?.query ?? title;
 }
 
 export function ShazamIdentifyButton() {

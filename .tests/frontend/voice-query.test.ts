@@ -7,7 +7,7 @@ import {
   matchesAlbum,
   primaryArtistName,
   scoreVoiceTrack,
-  searchCandidateQueries,
+  searchCandidates,
   voiceQueryVariants,
 } from "../../frontend/src/utils/voiceQuery.ts";
 
@@ -52,22 +52,36 @@ test("provider credits reduce to a searchable title and lead artist", () => {
   assert.equal(primaryArtistName("Cordae and Anderson .Paak"), "Cordae");
 });
 
-test("search candidates try the lead artist, then the full credit, then the title", () => {
+test("search candidates try lead, full credit, title, then each artist alone", () => {
   assert.deepEqual(
-    searchCandidateQueries({
+    searchCandidates({
       title: "Yamz",
       artistName: "Masego & Devin Morrison",
       libraryArtistName: "Masego & Devin Morrison",
     }),
-    ["Masego Yamz", "Masego & Devin Morrison Yamz", "Yamz"],
+    [
+      { query: "Masego Yamz" },
+      { query: "Masego & Devin Morrison Yamz" },
+      { query: "Yamz" },
+      { query: "Masego", artist: "Masego" },
+      { query: "Masego & Devin Morrison", artist: "Masego & Devin Morrison" },
+    ],
   );
   assert.deepEqual(
-    searchCandidateQueries({
-      title: "September",
-      artistName: "Earth, Wind & Fire",
-    }),
-    ["Earth, Wind September", "Earth, Wind & Fire September", "September"],
+    searchCandidates({ title: "September", artistName: "Earth, Wind & Fire" }),
+    [
+      { query: "Earth, Wind September" },
+      { query: "Earth, Wind & Fire September" },
+      { query: "September" },
+      { query: "Earth, Wind", artist: "Earth, Wind" },
+      { query: "Earth, Wind & Fire", artist: "Earth, Wind & Fire" },
+    ],
   );
+  assert.deepEqual(searchCandidates({ title: "YN Alphabet", artistName: "THE VANEVERSE" }), [
+    { query: "THE VANEVERSE YN Alphabet" },
+    { query: "YN Alphabet" },
+    { query: "THE VANEVERSE", artist: "THE VANEVERSE" },
+  ]);
 });
 
 test("track scoring prefers an exact title, then an artist, and rejects unrelated rows", () => {
