@@ -28,6 +28,7 @@
     "html-entities": "^2.6.0",
     "ipaddr.js": "^2.5.0",
     "music-metadata": "^13.0.5",
+    "nodemailer": "^10.6.7",
     "openid-client": "^6.9.1",
     "p-map": "^7.1.1",
     "p-queue": "^10.0.0",

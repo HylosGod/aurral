@@ -12,6 +12,7 @@ import deezer from "./deezer.ts";
 import discovery from "./discovery/index.ts";
 import filesystem from "./filesystem.ts";
 import health from "./health.ts";
+import identify from "./identify.ts";
 import imageProxy from "./imageProxy.ts";
 import inbox from "./inbox.ts";
 import labels from "./labels.ts";
@@ -50,6 +51,8 @@ import updates from "./updates.ts";
 import users from "./users.ts";
 import visualizer from "./visualizer.ts";
 import wrapped from "./wrapped.ts";
+// Fork wiring point (docs/FORK.md): metadata providers + Beets outside index settings API.
+import forkMetadataProviders from "../fork/routes/metadataProviders.ts";
 
 const jsonBodyLimit = bodyLimit({
   maxSize: 5 * 1024 ** 2,
@@ -74,6 +77,7 @@ export const api = new Hono<AppEnv>()
   .route("/", playlistJobs)
   .route("/", playlistWorker)
   .route("/", artists)
+  .route("/", identify)
   .route("/", labels)
   .route("/", search)
   .route("/", imageProxy)
@@ -107,7 +111,8 @@ export const api = new Hono<AppEnv>()
   .route("/", wrapped)
   .route("/", lidarrFeed)
   .route("/", logs)
-  .route("/", lounge);
+  .route("/", lounge)
+  .route("/", forkMetadataProviders);
 
 export const handleError: ErrorHandler<AppEnv> = (error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);

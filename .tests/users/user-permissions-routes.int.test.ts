@@ -45,8 +45,11 @@ async function apiFetch(token: string, path: string, options: RequestInit = {}) 
   return response.status;
 }
 
-const createUser = (username: string, role: string = "user") =>
-  userOps.createUser(username, bcrypt.hashSync("password123", 4), role);
+const createUser = (
+  username: string,
+  role: string = "user",
+  permissions: Record<string, boolean> | null = null,
+) => userOps.createUser(username, bcrypt.hashSync("password123", 4), role, permissions);
 
 const flowAccessStatus = (token: string) => apiFetch(token, "/api/playlists/status");
 
@@ -68,7 +71,7 @@ beforeEach(() => {
 
 test("admins cannot store permission values other than true or false", async () => {
   createUser("admin", "admin");
-  const member = createUser("member");
+  const member = createUser("member", "user", { accessPlaylists: false });
   assert.ok(member != null);
   const adminToken = await login("admin");
 

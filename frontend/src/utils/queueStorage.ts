@@ -131,6 +131,9 @@ function restoredTrack(
     artistName: stringOrNull(rest.artistName),
     artistId: idOrNull(rest.artistId),
     artistMbid: idOrNull(rest.artistMbid),
+    artistMbids: Array.isArray(rest.artistMbids)
+      ? rest.artistMbids.flatMap((mbid) => (typeof mbid === "string" ? [mbid] : []))
+      : null,
     album: stringOrNull(rest.album),
     albumName: stringOrNull(rest.albumName),
     albumId: idOrNull(rest.albumId),

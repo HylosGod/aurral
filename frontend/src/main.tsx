@@ -3,7 +3,10 @@ import ReactDOM from "react-dom/client";
 import App from "./App.tsx";
 import "@fontsource-variable/inter/opsz.css";
 import "./index.css";
+import { installViewportHeight } from "./utils/viewportHeight.ts";
 import { reportClientError, startErrorReporting } from "./utils/errorReporting.ts";
+
+installViewportHeight();
 import { getBootstrapStatus } from "./utils/appHealth.ts";
 import { getAppRoutePath } from "./utils/basePath.ts";
 import { getBrowserStorage } from "./utils/browserCapabilities.ts";

@@ -32,6 +32,8 @@ import {
 } from "./config/serverOwnership.ts";
 import { startMainLogging } from "./services/logs.ts";
 import { movePlaylistFiles } from "./services/playlistFilesystemMigration.ts";
+// Fork wiring point (docs/FORK.md): nightly Beets library sync timer.
+import { startForkScheduler } from "./fork/scheduler.ts";
 
 startMainLogging();
 
@@ -91,12 +93,14 @@ websocketService.initialize(httpServer);
 const stopPlaylistStatusBroadcasts = startPlaylistStatusBroadcasts();
 
 let shuttingDown = false;
+let stopForkScheduler: (() => void) | null = null;
 
 const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info("system", `Received ${signal}, shutting down...`);
   stopPlaylistStatusBroadcasts();
+  stopForkScheduler?.();
   stopAllPlugins();
   loungeService.clear();
   await Promise.all([shutdownJobWorkers({ timeoutMs: 5000 }), stopManagedSlskd()]);
@@ -138,6 +142,7 @@ httpServer.listen({ port: Number(PORT), host: process.env.AURRAL_HOST || undefin
   warnAboutConfigDeprecations();
   syncSchedules();
   initializeAppRuntime();
+  stopForkScheduler = startForkScheduler();
   void syncConnect();
   void syncShareListener();
   void syncManagedSlskd();

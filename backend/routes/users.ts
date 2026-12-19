@@ -8,6 +8,7 @@ import { releaseDeletedUserFromPlaylists } from "../services/playlists/playlistM
 import { Hono } from "hono";
 import * as v from "valibot";
 import { userOps, dbOps, userIdentityOps } from "../db/helpers/index.ts";
+import { db } from "../config/db-sqlite.ts";
 import { hashPassword, verifyPassword } from "../services/passwordHash.ts";
 import {
   requireAuth,
@@ -25,7 +26,14 @@ import {
   requirePasswordStrength,
   rotateUserApiKey,
 } from "../services/auth.ts";
-import { deleteSessionsByUserId } from "../config/session-helpers.ts";
+import { deleteOtherUserSessions, deleteSessionsByUserId } from "../config/session-helpers.ts";
+import {
+  MailError,
+  cleanEmail,
+  generateTemporaryPassword,
+  sendPasswordResetEmail,
+} from "../services/mail.ts";
+import { logger } from "../services/logger.ts";
 import { websocketService } from "../services/websocketService.ts";
 import {
   getUserDiscoveryNamespace,
@@ -63,6 +71,7 @@ const VALID_STATUSES = ["active", "suspended", "disabled"];
 const createUserBody = v.object({
   username: v.optional(v.string()),
   password: v.optional(v.string()),
+  email: v.optional(v.union([v.string(), v.null()])),
   role: v.optional(v.string()),
   permissions: v.optional(v.unknown()),
 });
@@ -70,6 +79,7 @@ const nullableText = v.optional(v.nullable(v.string()));
 const updateUserBody = v.object({
   password: v.optional(v.string()),
   currentPassword: v.optional(v.string()),
+  email: v.optional(v.union([v.string(), v.null()])),
   permissions: v.optional(v.unknown()),
   role: v.optional(v.string()),
   status: v.optional(v.string()),
@@ -89,8 +99,9 @@ const passwordBody = v.object({
 function validateCreateUserInput(input: {
   username?: string;
   password?: string;
+  email?: string | null;
   permissions?: unknown;
-}): { error: string; status: 400 | 409 } | { username: string; password: string } {
+}): { error: string; status: 400 | 409 } | { username: string; password: string; email: string | null } {
   const un = (input.username || "").trim();
   if (!un || !input.password) return { error: "Username and password required", status: 400 };
   if (input.permissions && !isValidPermissions(input.permissions)) {
@@ -101,7 +112,9 @@ function validateCreateUserInput(input: {
   if (!passwordValidation.valid) {
     return { error: passwordValidation.error || "Invalid password", status: 400 };
   }
-  return { username: un, password: input.password };
+  const email = cleanEmail(input.email);
+  if (!email.ok) return { error: email.error, status: 400 };
+  return { username: un, password: input.password, email: email.value };
 }
 
 function buildSelfPasswordUpdates(
@@ -131,6 +144,7 @@ function buildSelfPasswordUpdates(
 function buildAdminUserUpdates(
   body: {
     password?: string;
+    email?: string | null;
     permissions?: unknown;
     role?: string;
     status?: string;
@@ -143,6 +157,11 @@ function buildAdminUserUpdates(
   | { error: string; message?: string; methods?: ReauthMethod[]; status: 400 | 401 }
   | { updates: UserUpdate } {
   const updates: UserUpdate = {};
+  if (body.email !== undefined) {
+    const cleaned = cleanEmail(body.email);
+    if (!cleaned.ok) return { error: cleaned.error, status: 400 };
+    updates.email = cleaned.value;
+  }
   if (body.password) {
     if (!isSelf && !isRecentlyAuthenticated(authHeader)) {
       return {
@@ -195,11 +214,25 @@ function executeSelfUserPatch(
   }
   const built = buildSelfPasswordUpdates(body, existing);
   if ("error" in built) return { status: built.status, body: { error: built.error } };
-  if (Object.keys(built.updates).length === 0) {
-    return { status: 200 as const, body: { id, username: existing.username, role: existing.role } };
+  const updates: UserUpdate = { ...built.updates };
+  if (body.email !== undefined) {
+    const cleaned = cleanEmail(body.email);
+    if (!cleaned.ok) return { status: 400 as const, body: { error: cleaned.error } };
+    updates.email = cleaned.value;
   }
-  const updated = userOps.updateUser(id, built.updates);
-  if (built.updates.passwordHash) deleteSessionsByUserId(id);
+  if (Object.keys(updates).length === 0) {
+    return {
+      status: 200 as const,
+      body: {
+        id,
+        username: existing.username,
+        role: existing.role,
+        email: existing.email,
+      },
+    };
+  }
+  const updated = userOps.updateUser(id, updates);
+  if (updates.passwordHash) deleteSessionsByUserId(id);
   return { status: 200 as const, body: updated };
 }
 
@@ -279,6 +312,7 @@ export default new Hono<AppEnv>()
         true,
         false,
         validated.password,
+        validated.email,
       );
       if (!created) return c.json({ error: "Failed to create user" }, 500);
       reconcileLocalBypassAfterUserMutation();
@@ -294,6 +328,133 @@ export default new Hono<AppEnv>()
     } catch (e) {
       const failure = asAppError(e);
       return c.json({ error: "Failed to create user", message: failure?.message }, 500);
+    }
+  })
+  // --- Account requests from the app ---------------------------------------
+  .get("/registration-requests", requireAuth, requireAdmin, (c) => {
+    const rows = db
+      .prepare<
+        [],
+        {
+          id: number;
+          username: string;
+          email: string | null;
+          note: string | null;
+          created_at: number;
+          user_agent: string | null;
+          ip_address: string | null;
+        }
+      >(
+        `SELECT id, username, email, note, created_at, user_agent, ip_address FROM registration_requests
+         WHERE status = 'pending' ORDER BY id`,
+      )
+      .all();
+    return c.json(
+      {
+        requests: rows.map((row) => ({
+          id: row.id,
+          username: row.username,
+          email: row.email,
+          note: row.note,
+          createdAt: row.created_at,
+          userAgent: row.user_agent,
+          ipAddress: row.ip_address,
+        })),
+      },
+      200,
+    );
+  })
+  .post("/registration-requests/:id/approve", requireAuth, requireAdmin, (c) => {
+    const id = Number.parseInt(c.req.param("id"), 10);
+    const request = db
+      .prepare<[number], { id: number; username: string; password_hash: string; email: string | null }>(
+        "SELECT id, username, password_hash, email FROM registration_requests WHERE id = ? AND status = 'pending'",
+      )
+      .get(id);
+    if (!request) return c.json({ error: "Request not found" }, 404);
+    if (userOps.getUserByUsername(request.username)) {
+      db.prepare(
+        "UPDATE registration_requests SET status='denied', decided_at=?, decided_by=? WHERE id=?",
+      ).run(Date.now(), c.var.user.id, id);
+      return c.json({ error: "Username already exists" }, 409);
+    }
+    const created = userOps.createUser(
+      request.username,
+      request.password_hash,
+      "user",
+      null,
+      true,
+      false,
+      null,
+      request.email,
+    );
+    if (!created) return c.json({ error: "Failed to create user" }, 500);
+    db.prepare(
+      "UPDATE registration_requests SET status='approved', decided_at=?, decided_by=? WHERE id=?",
+    ).run(Date.now(), c.var.user.id, id);
+    reconcileLocalBypassAfterUserMutation();
+    return c.json(
+      { user: { id: created.id, username: created.username, role: created.role } },
+      201,
+    );
+  })
+  .post("/registration-requests/:id/deny", requireAuth, requireAdmin, (c) => {
+    const id = Number.parseInt(c.req.param("id"), 10);
+    const result = db
+      .prepare(
+        "UPDATE registration_requests SET status='denied', decided_at=?, decided_by=? WHERE id=? AND status='pending'",
+      )
+      .run(Date.now(), c.var.user.id, id);
+    return Number(result.changes) > 0
+      ? c.json({ denied: true }, 200)
+      : c.json({ error: "Request not found" }, 404);
+  })
+  // Admin-driven password reset: set a temporary password, mail it to the
+  // address on file (if any), and force a new one on next sign-in.
+  .post("/:id/reset-password", requireAuth, requireAdmin, requireRecentAuth(), async (c) => {
+    try {
+      const id = parseInt(c.req.param("id"), 10);
+      if (!Number.isFinite(id)) return c.json({ error: "User not found" }, 404);
+      const existing = userOps.getUserById(id);
+      if (!existing) return c.json({ error: "User not found" }, 404);
+      const temporaryPassword = generateTemporaryPassword();
+      const updated = userOps.updateUser(id, {
+        passwordHash: hashPassword(temporaryPassword),
+        hasLocalPassword: true,
+        subsonicPassword: temporaryPassword,
+        mustChangePassword: true,
+      });
+      if (!updated) return c.json({ error: "Failed to reset the password" }, 500);
+      deleteSessionsByUserId(id);
+      websocketService.disconnectUser(id);
+      let emailed = false;
+      let mailError: string | null = null;
+      if (existing.email) {
+        try {
+          await sendPasswordResetEmail(existing.email, existing.username, temporaryPassword);
+          emailed = true;
+        } catch (error) {
+          mailError =
+            error instanceof MailError ? error.message : "Could not send the password email";
+        }
+      }
+      logger.info(
+        "users",
+        `Password reset for ${existing.username} by ${c.var.user.username} (emailed: ${emailed})`,
+      );
+      return c.json(
+        {
+          temporaryPassword,
+          emailed,
+          email: existing.email,
+          mailError,
+          mustChangePassword: true,
+        },
+        200,
+      );
+    } catch (e) {
+      const failure = asAppError(e);
+      return c.json({ error: "Failed to reset the password", message: failure?.message }, 500);
     }
   })
   .patch("/:id", requireAuth, validate("json", updateUserBody), (c) => {
@@ -460,12 +621,21 @@ export default new Hono<AppEnv>()
       if (u.hasLocalPassword && !verifyPassword(currentPassword || "", u.passwordHash)) {
         return c.json({ error: "Current password is incorrect" }, 400);
       }
+      const forcedChange = u.mustChangePassword === true;
       userOps.updateUser(c.var.user.id, {
         passwordHash: hashPassword(newPassword),
         hasLocalPassword: true,
         subsonicPassword: newPassword,
+        mustChangePassword: false,
       });
-      deleteSessionsByUserId(c.var.user.id);
+      if (forcedChange) {
+        // The person proved they hold the temporary password and chose their
+        // own: keep this session so they stay signed in, end every other one.
+        const token = (c.req.header("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+        deleteOtherUserSessions(c.var.user.id, token);
+      } else {
+        deleteSessionsByUserId(c.var.user.id);
+      }
       return c.json({ success: true }, 200);
     } catch (e) {
       const failure = asAppError(e);

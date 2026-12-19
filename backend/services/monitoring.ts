@@ -51,7 +51,8 @@ export const FACTORY_MONITOR_RULES: MonitorRules = Object.freeze({
   newReleases: true,
   types: Object.freeze(["album", "ep"]),
   extraTypes: Object.freeze([]),
-  edition: "standard",
+  // Default to expanded/deluxe when available; manual explicit picks still win.
+  edition: "expanded",
   topTracks: 0,
 });
 
@@ -304,6 +305,24 @@ export function legacyMonitorMode(effective: { rules: MonitorRules } | null | un
 }
 
 export async function listArtistReleases(artistMbid: string, rules: MonitorRules) {
+  if (String(artistMbid || "").startsWith("fork-artist-")) {
+    const { getForkDb } = await import("../fork/db/forkDb.ts");
+    const rows = (getForkDb().prepare(
+      `SELECT fork_id, title, primary_type, release_date, track_count FROM fork_albums WHERE artist_fork_id=? ORDER BY release_date desc`
+    ).all(String(artistMbid)) as any[]);
+    return rows.map((r:any) => {
+      return {
+        id: String(r.fork_id),
+        title: String(r.title || "Untitled Release"),
+        type: String(r.primary_type || "Album"),
+        typeKnown: true,
+        secondaryTypes: [] as string[],
+        releaseStatuses: ["official"],
+        firstReleaseDate: r.release_date ? String(r.release_date) : null,
+        trackCount: typeof r.track_count === 'number' ? r.track_count : null,
+      };
+    }).filter((release:any) => releaseMatchesRules(release, rules));
+  }
   return listArtistAlbums(artistMbid, {
     only: (release) => releaseMatchesRules(release, rules),
   });

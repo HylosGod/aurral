@@ -21,6 +21,7 @@ import {
   getLibraryMediaFileStates,
   getAvailableLibraryMediaPaths,
   hasLibraryArtistByKey,
+  libraryArtistMbidsByNames,
   linkLibraryAlbumTrack,
   libraryMediaFilesReadSince,
   markLibraryMediaFilesRead,
@@ -55,12 +56,15 @@ import {
   artistMbidsFromTag,
   artistNames,
   COMBINED_ARTIST_CREDIT_PATTERN,
+  leadArtistName,
   splitCreditNameForMbidCount,
   tagValues,
   trackArtistCreditFromTags,
   VARIOUS_ARTISTS_MBID,
   isVariousArtistsCredit,
 } from "../../lib/artistCredit.ts";
+// Fork wiring point (import): see docs/FORK.md.
+import { forkScanExclusion, forkScanMetadata } from "../fork/outsideIndex/scanHooks.ts";
 
 type ScannedMetadata = {
   common?: Partial<ICommonTagsResult>;
@@ -313,20 +317,37 @@ function resolveRecordArtistInfo(
     usableTrackArtist || fallbackArtist,
     releaseYear,
   );
-  const artistMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist);
-  const artistMbid = artistMbids[0] ?? null;
+  const primaryMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist);
+  const artistMbid = primaryMbids[0] ?? null;
   const multiAlbumArtistNames = resolveMultiAlbumArtistNames(
     common,
     taggedAlbumArtist,
-    artistMbids.length,
+    primaryMbids.length,
   );
   const fallbackName = taggedAlbumArtist || usableTrackArtist || fallbackArtistName;
+  // One MBID means one artist: a combined credit ("Jack Harlow Feat. ...")
+  // names the featured artists too, but the row is the lead artist only.
+  const leadName = primaryMbids.length === 1 ? leadArtistName(fallbackName) : "";
   const artistName =
     artistMbid === VARIOUS_ARTISTS_MBID
       ? "Various Artists"
-      : multiAlbumArtistNames[0] || fallbackName;
-  const leadArtistNameResolved = artistMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
-  return { artistMbids, artistMbid, artistName, taggedAlbumArtist, leadArtistNameResolved };
+      : multiAlbumArtistNames[0] || leadName || fallbackName;
+  const leadArtistNameResolved = primaryMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
+  // Credit every named artist the library already knows, so "Appears on"
+  // finds features such as INDUSTRY BABY under Jack Harlow. One name means no
+  // feature, so the name lookup (a table scan) is skipped.
+  const creditedNames = [...artistNames(common.albumArtists), ...artistNames(common.artists)];
+  const featuredMbids =
+    creditedNames.length > 1
+      ? libraryArtistMbidsByNames(creditedNames).filter((mbid) => !primaryMbids.includes(mbid))
+      : [];
+  return {
+    artistMbids: [...primaryMbids, ...featuredMbids],
+    artistMbid,
+    artistName,
+    taggedAlbumArtist,
+    leadArtistNameResolved,
+  };
 }
 
 function buildRecordIdentityKeys(params: {
@@ -1070,7 +1091,8 @@ function resolveScanRootSetup(options: Partial<ScanOptions>) {
   return {
     source,
     resolvedRoot,
-    isExcluded: options.isExcluded ?? (() => false),
+    // Fork wiring point: skip the clean-version quarantine and (opt-in) Beets folders.
+    isExcluded: forkScanExclusion(options.isExcluded ?? (() => false)),
     legacyKeyed,
     syncSearch,
     effectiveSyncSearch,
@@ -1348,6 +1370,8 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
                       duration: true,
                     })
                     .catch(() => metadata);
+                // Fork wiring point: keep IDs an applied Beets ID correction gave this file.
+                metadata = forkScanMetadata(metadata, filePath);
                 const enrichment =
                   typeof setup.metadataEnricher === "function"
                     ? await setup.metadataEnricher(metadata, filePath)

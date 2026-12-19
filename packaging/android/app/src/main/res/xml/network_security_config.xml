@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The server is the user's own machine (LAN, tailnet or a domain). Plain
+     HTTP stays allowed so a tailnet/LAN address with :3001 works; put a
+     reverse proxy with TLS in front of anything exposed publicly. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

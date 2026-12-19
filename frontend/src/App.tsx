@@ -63,7 +63,10 @@ function ActivityRootRedirect() {
   return <Navigate to={buildActivityPath(DEFAULT_ACTIVITY_VIEW)} replace />;
 }
 
+
+
 const Login = lazy(() => import("./pages/Login"));
+const ChangePassword = lazy(() => import("./pages/ChangePassword"));
 const SsoComplete = lazy(() => import("./pages/SsoComplete"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Welcome = lazy(() => import("./pages/Welcome"));
@@ -118,7 +121,7 @@ const ScreenLoader = () => (
 );
 
 const ProtectedRoute = ({ children }: { children: ReactNode }) => {
-  const { isAuthenticated, isLoading, authRequired, onboardingRequired } = useAuth();
+  const { isAuthenticated, isLoading, authRequired, onboardingRequired, user } = useAuth();
 
   if (isLoading) {
     return <ScreenLoader />;
@@ -136,6 +139,16 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
     return (
       <Suspense fallback={<ScreenLoader />}>
         <Login />
+      </Suspense>
+    );
+  }
+
+  // An admin reset this password: no part of the app opens until the person
+  // has chosen a password of their own.
+  if (user?.mustChangePassword) {
+    return (
+      <Suspense fallback={<ScreenLoader />}>
+        <ChangePassword />
       </Suspense>
     );
   }
@@ -461,6 +474,7 @@ const appRoutes = createRoutesFromElements(
           element={<ArtistReleaseListPage mode="appearsOn" />}
         />
         <Route path="/artist/:mbid" element={<ArtistDetailsPage />} />
+        <Route path="/artist/:mbid/overview" element={<ArtistDetailsPage />} />
         <Route path="/label/:mbid" element={<LabelPage />} />
         <Route path="/wrapped" element={<WrappedPage />} />
         <Route path="/friends/:handle" element={<FriendPage />} />

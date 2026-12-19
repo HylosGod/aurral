@@ -173,13 +173,16 @@ export function getArtistLibraryLookup(mbid: string) {
     includeSharedAlbums: true,
   });
   const artist = artists.find((candidate) => candidate.mbid === mbid);
-  const libraryArtistId = artist ? String(artist.id) : null;
   const ownedAlbums = ownedLibraryAlbums(albums);
   const ownedTracks = ownedLibraryTracks(mbid, albums, tracks, ownedAlbums);
+  // Provider-only artists are stored under a fork ID, not an MBID.
   const found =
     getLibraryArtistProjection({ reference: mbid }).find(
       (candidate) => candidate.mbid === mbid && candidate.managed,
-    ) ?? artist;
+    ) ??
+    artist ??
+    getLibraryArtistProjection({ reference: mbid })[0];
+  const libraryArtistId = artist ? String(artist.id) : found ? String(found.id) : null;
   if (found) {
     return {
       exists: true,
@@ -213,7 +216,10 @@ export default new Hono<AppEnv>()
   .get("/lookup/:mbid", async (c) => {
     try {
       const mbid = c.req.param("mbid");
-      if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+      // Fork IDs identify provider-only artists, which the library stores too.
+      if (!UUID_REGEX.test(mbid) && !mbid.startsWith("fork-artist-")) {
+        return c.json({ error: "Invalid MBID format" }, 400);
+      }
       return c.json(getArtistLibraryLookup(mbid), 200);
     } catch (error) {
       return c.json({ error: "Failed to lookup artist", message: asAppError(error)?.message }, 500);

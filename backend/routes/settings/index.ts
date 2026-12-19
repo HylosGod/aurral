@@ -7,6 +7,18 @@ import { appSettingsPatch, readAppSettings, saveAppSettings } from "../../servic
 import { logger } from "../../services/logger.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { playlistManager } from "../../services/playlists/playlistManager.ts";
+import * as v from "valibot";
+import {
+  MailError,
+  sendMaintenanceEmail,
+  sendTestEmail,
+} from "../../services/mail.ts";
+
+const mailTestBody = v.object({ to: v.optional(v.string()) });
+const maintenanceMailBody = v.object({
+  subject: v.optional(v.string()),
+  body: v.optional(v.string()),
+});
 
 export default new Hono<AppEnv>()
   .basePath("/settings")
@@ -90,4 +102,36 @@ export default new Hono<AppEnv>()
         500,
       );
     }
-  });
+  })
+  .post("/mail/test", requireAuth, requireAdmin, validate("json", mailTestBody), async (c) => {
+    try {
+      const { to } = c.req.valid("json");
+      await sendTestEmail(String(to || ""));
+      return c.json({ sent: true }, 200);
+    } catch (error) {
+      if (error instanceof MailError) return c.json({ error: error.message }, 400);
+      logger.error("settings", "Mail test error:", error ?? undefined);
+      return c.json({ error: "Couldn't send the test email" }, 500);
+    }
+  })
+  .post(
+    "/maintenance-email",
+    requireAuth,
+    requireAdmin,
+    validate("json", maintenanceMailBody),
+    async (c) => {
+      try {
+        const { subject, body } = c.req.valid("json");
+        const result = await sendMaintenanceEmail(String(subject || ""), String(body || ""));
+        logger.info(
+          "settings",
+          `Maintenance email "${String(subject || "").slice(0, 80)}" sent by ${c.var.user.username}: ${result.sent} sent, ${result.failed} failed`,
+        );
+        return c.json(result, 200);
+      } catch (error) {
+        if (error instanceof MailError) return c.json({ error: error.message }, 400);
+        logger.error("settings", "Maintenance email error:", error ?? undefined);
+        return c.json({ error: "Couldn't send the maintenance notice" }, 500);
+      }
+    },
+  );

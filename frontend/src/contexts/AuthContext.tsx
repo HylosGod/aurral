@@ -121,6 +121,8 @@ type AuthUser = {
   username?: string;
   role: string;
   permissions: Record<string, unknown>;
+  /** Signed in with a temporary password: pick a new one before continuing. */
+  mustChangePassword?: boolean;
 };
 type LoginResult = { ok: boolean; status?: number };
 type AuthContextValue = {

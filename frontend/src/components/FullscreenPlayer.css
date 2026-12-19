@@ -95,7 +95,7 @@
 }
 
 .fullscreen-player__art--cover {
-  width: min(100%, 28rem, 44dvh);
+  width: min(100%, 28rem, calc(var(--app-vh, 1vh) * 44));
   box-shadow: var(--aurral-shadow-artwork);
 }
 

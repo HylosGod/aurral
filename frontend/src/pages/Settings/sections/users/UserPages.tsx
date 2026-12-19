@@ -8,6 +8,7 @@ import { GRANULAR_PERMISSIONS, granularPerms } from "../../constants";
 import {
   createUser,
   deleteUser,
+  resetUserPassword,
   updateUser,
   useSettingsUsers,
   type SettingsUser,
@@ -82,6 +83,7 @@ export function NewUserPage() {
   const route = useSettingsRoute();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [permissions, setPermissions] = useState<Permissions>(() => ({
     ...GRANULAR_PERMISSIONS,
     ...settings.security.defaultPermissions,
@@ -96,7 +98,13 @@ export function NewUserPage() {
       health?.localNetworkBypass?.enabled === true && users.data?.length === 1;
     setCreating(true);
     try {
-      await createUser({ username: username.trim(), password, role: "user", permissions });
+      await createUser({
+        username: username.trim(),
+        password,
+        email: email.trim() || null,
+        role: "user",
+        permissions,
+      });
       showSuccess(
         disablesAutoLogin ? "User created. Local-network auto-login was disabled." : "User created",
       );
@@ -132,6 +140,19 @@ export function NewUserPage() {
               onChange={(event) => setPassword(event.target.value)}
             />
           </SettingsRow>
+          <SettingsRow
+            label="Email"
+            htmlFor={`${formId}-email`}
+            help="Optional. Used to email a temporary password if they forget theirs, and for maintenance notices."
+          >
+            <SettingsInput
+              id={`${formId}-email`}
+              type="email"
+              autoComplete="off"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </SettingsRow>
         </SettingsGroup>
         <PermissionsGroup permissions={permissions} onChange={setPermissions}>
           <SettingsActions>
@@ -151,6 +172,7 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
   const { fetchSettings, showSuccess, showError } = useServerSettings();
   const route = useSettingsRoute();
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(user.email ?? "");
   const [permissions, setPermissions] = useState<Permissions>(() => ({
     ...GRANULAR_PERMISSIONS,
     ...user.permissions,
@@ -158,6 +180,13 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
   const [status, setStatus] = useState(user.status);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetResult, setResetResult] = useState<{
+    temporaryPassword: string;
+    emailed: boolean;
+    email: string | null;
+    mailError: string | null;
+  } | null>(null);
   const listenHistory = formatListenHistory(user);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -166,6 +195,7 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
     const apply = () =>
       updateUser(user.id, {
         ...(password && { password }),
+        email: email.trim() || null,
         permissions,
         status: isUserStatus(status) ? status : undefined,
       });
@@ -186,6 +216,34 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    setResetting(true);
+    setResetResult(null);
+    const run = () => resetUserPassword(user.id);
+    try {
+      let result: Awaited<ReturnType<typeof run>>;
+      try {
+        result = await run();
+      } catch (err) {
+        if (!isReauthRequiredError(err) || !(await promptReauth(err))) throw err;
+        result = await run();
+      }
+      setResetResult({
+        temporaryPassword: result.temporaryPassword,
+        emailed: result.emailed,
+        email: result.email,
+        mailError: result.mailError,
+      });
+    } catch (err) {
+      if (!isReauthRequiredError(err)) {
+        const failure = readApiError(err);
+        showError(failure.error || failure.text || "Couldn't reset the password");
+      }
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -231,6 +289,19 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
             />
           </SettingsRow>
           <SettingsRow
+            label="Email"
+            htmlFor={`${formId}-email`}
+            help="Used to email a temporary password when you reset it, and for maintenance notices."
+          >
+            <SettingsInput
+              id={`${formId}-email`}
+              type="email"
+              autoComplete="off"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </SettingsRow>
+          <SettingsRow
             label="New password"
             htmlFor={`${formId}-password`}
             help="Leave blank to keep the current password."
@@ -257,6 +328,41 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
             </button>
           </SettingsActions>
         </PermissionsGroup>
+        <SettingsGroup
+          title="Forgot password?"
+          note="Locks this account everywhere and sets a temporary password. They are emailed it when an address is on file, and must choose a new password the next time they sign in."
+        >
+          {resetResult ? (
+            <>
+              <SettingsRow label="Temporary password">
+                <code className="settings-code">{resetResult.temporaryPassword}</code>
+              </SettingsRow>
+              <SettingsRow
+                label="Emailed"
+                help={
+                  resetResult.emailed
+                    ? `Sent to ${resetResult.email}.`
+                    : resetResult.mailError
+                      ? `Not sent: ${resetResult.mailError} Share the temporary password with them instead.`
+                      : "No email address is on file. Share the temporary password with them instead."
+                }
+              >
+                <span>{resetResult.emailed ? "Yes" : "No"}</span>
+              </SettingsRow>
+            </>
+          ) : null}
+          <SettingsActions>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={resetting}
+              onClick={() => void handleResetPassword()}
+            >
+              {resetting ? <DotLoader size="xs" label={null} /> : null}
+              Reset password
+            </button>
+          </SettingsActions>
+        </SettingsGroup>
         {user.role !== "admin" ? (
           <SettingsGroup>
             <SettingsActions>

@@ -15,6 +15,7 @@ import {
 } from "../../../../../lib/notificationEvents.ts";
 import { configuredStatus, providerStatus } from "../utils/serviceStatus";
 import { NewsDetail } from "./discovery/NewsDetail";
+import { EmailDetail } from "./EmailDetail";
 import {
   SettingsActions,
   SettingsGroup,
@@ -436,6 +437,7 @@ export function NotificationsSection() {
 
   if (item === "ticketmaster") return <TicketmasterDetail />;
   if (item === "news") return <NewsDetail />;
+  if (item === "email") return <EmailDetail />;
   if (webhookItem) return <WebhookDetail key={item} index={webhookItem.index} />;
 
   return (
@@ -454,6 +456,19 @@ export function NotificationsSection() {
           to="notifications/news"
           name="News"
           status={providerStatus(settings.integrations.news.enabled, true)}
+        />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Email"
+        note="Password resets and maintenance notices."
+      >
+        <SettingsServiceRow
+          to="notifications/email"
+          name="Email"
+          status={providerStatus(
+            settings.smtp.enabled,
+            Boolean(settings.smtp.host && settings.smtp.fromAddress),
+          )}
         />
       </SettingsGroup>
       <SettingsGroup

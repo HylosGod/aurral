@@ -84,6 +84,7 @@ const openPaths = new Set([
   "/api/filesystem/browse",
   "/api/filesystem/ensure",
   "/api/auth/login",
+  "/api/auth/register-request",
   "/api/auth/pair",
   "/api/auth/connect-exchange",
   "/api/auth/oidc/login",
@@ -105,18 +106,27 @@ const connectOpenPaths = new Set([
   "/api/health/live",
   "/api/health/bootstrap",
   "/api/auth/login",
+  "/api/auth/register-request",
   "/api/auth/pair",
   "/api/auth/connect-exchange",
 ]);
 
+// The app asks for tailnet access and polls for its answer before it has any
+// session; only these two paths are open.
+const isAccessRequestPath = (method: string, path: string) =>
+  (method === "POST" && path === "/api/fork/access-requests") ||
+  (method === "GET" && /^\/api\/fork\/access-requests\/[0-9a-f]{64}$/.test(path));
+
 const isOpen = (method: string, path: string) =>
   openPaths.has(path) ||
+  isAccessRequestPath(method, path) ||
   ((method === "GET" || method === "HEAD") &&
     (path.startsWith("/api/image-proxy/") || path.startsWith("/api/deezer/preview/"))) ||
   (method === "GET" && /^\/api\/feeds\/lidarr\/flows\/[^/]+\.json$/i.test(path));
 
 const isConnectOpen = (method: string, path: string) =>
   connectOpenPaths.has(path) ||
+  isAccessRequestPath(method, path) ||
   ((method === "GET" || method === "HEAD") &&
     (path.startsWith("/api/image-proxy/") || path.startsWith("/api/deezer/preview/")));
 

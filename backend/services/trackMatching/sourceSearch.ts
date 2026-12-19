@@ -19,6 +19,7 @@ import {
   type TrackEvaluation,
 } from "./decisionEngine.ts";
 import { buildSoulseekCandidates } from "./providers/soulseekProvider.ts";
+import { hasCleanVersionMarker } from "./semanticPolicy.ts";
 
 export async function buildSourceCandidates<Raw extends RawSearchResult = RawSearchResult>({
   source,
@@ -39,18 +40,49 @@ export async function buildSourceCandidates<Raw extends RawSearchResult = RawSea
   const rawResults = results ?? candidates ?? [];
   if (source === "soulseek") {
     const built = buildSoulseekCandidates(rawResults, trackRequest, options);
-    return evaluateTrackCandidates({
+    const evaluation = await evaluateTrackCandidates({
       request: trackRequest,
       source,
       candidates: built.candidates,
       providerEvidence: built.providerEvidence,
     });
+    return keepExplicitOnly(trackRequest, evaluation);
   }
-  return evaluateTrackCandidates({
+  const evaluation = await evaluateTrackCandidates({
     request: trackRequest,
     source,
     candidates: rawResults,
   });
+  return keepExplicitOnly(trackRequest, evaluation);
+}
+
+// A clean-version replacement must not accept another clean copy. Only a
+// version marker counts ("Song (Clean)"); the song's own name may be "Clean",
+// and a bare title match must not throw away a good candidate.
+function keepExplicitOnly<Raw extends RawSearchResult>(
+  request: SearchTrackRequest,
+  evaluation: TrackEvaluation<Raw>,
+) {
+  if (request.requireExplicit !== true) return evaluation;
+  const evaluations = evaluation.evaluations.filter((entry) => {
+    const candidate = entry.candidate;
+    return ![candidate.title, candidate.filenameTitle].some(hasCleanVersionMarker);
+  });
+  if (evaluations.length === evaluation.evaluations.length) return evaluation;
+  const best = evaluations[0] || null;
+  return {
+    ...evaluation,
+    decision: best?.decision || "reject",
+    recommendation: best?.recommendation || "none",
+    evaluations,
+    summary: {
+      ...evaluation.summary,
+      decision: best?.decision || "reject",
+      recommendation: best?.recommendation || "none",
+      bestCandidateIndex: best?.candidateIndex ?? null,
+      runnerUpCandidateIndex: evaluations[1]?.candidateIndex ?? null,
+    },
+  };
 }
 
 // Node-only pre-filter used for early-exit checks while searches run.

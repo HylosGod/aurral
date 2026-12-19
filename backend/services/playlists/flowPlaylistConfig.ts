@@ -31,6 +31,8 @@ import type {
   PlaylistsRow,
   PlaylistTracksRow,
 } from "../../db/rows.ts";
+// Fork wiring point (import): see docs/FORK.md.
+import { forkFilterPlaylistTracks } from "../../fork/outsideIndex/scanHooks.ts";
 
 type AccessUser = (Pick<RequestUser, "id"> & Partial<Pick<RequestUser, "role">>) | null | undefined;
 type OwnedEntity = { ownerUserId?: number | null };
@@ -768,10 +770,14 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number) {
     insertMembersBatchStmt.run(playlist.id, JSON.stringify(playlist.memberUserIds));
   }
   deleteTracksForPlaylistStmt.run(playlist.id);
-  const links = resolveLibraryLinks(playlist.tracks);
+  // Fork wiring point: hidden clean versions (fork clean-version stripping) stay out of saved playlists and flows.
+  const { tracks: playlistTracks, links } = forkFilterPlaylistTracks(
+    playlist.tracks,
+    resolveLibraryLinks(playlist.tracks),
+  );
   const savedTracks: (PlaylistTrack & { membershipId: string })[] = [];
-  if (playlist.tracks.length) {
-    const batch = playlist.tracks.map((track, trackPosition) => {
+  if (playlistTracks.length) {
+    const batch = playlistTracks.map((track, trackPosition) => {
       const { libraryTrackId, libraryAlbumId } = links[trackPosition] ?? {
         libraryTrackId: null,
         libraryAlbumId: null,

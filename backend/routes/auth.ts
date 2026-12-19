@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
-import { userOps } from "../db/helpers/index.ts";
+import { dbOps, userOps } from "../db/helpers/index.ts";
 import {
   createSession,
   deleteSession,
@@ -20,10 +20,12 @@ import {
   getApiKey,
   isApiKeyManagedByEnv,
   isCrossSite,
+  requirePasswordStrength,
   rotateApiKey,
   buildPermissions,
 } from "../services/auth.ts";
 import { hashPassword, verifyPassword, needsRehash } from "../services/passwordHash.ts";
+import { db } from "../config/db-sqlite.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import {
@@ -58,6 +60,7 @@ import { websocketService } from "../services/websocketService.ts";
 import { appOrigin } from "../middleware/security.ts";
 import { isErrorStatus } from "./shared/errorStatus.ts";
 import { asAppError, type AppError } from "../../lib/errors.ts";
+import { cleanEmail } from "../services/mail.ts";
 
 const bearerToken = <E extends AppEnv>(c: Context<E>) => {
   const header = c.req.header("authorization") || "";
@@ -105,6 +108,12 @@ const oidcLoginQuery = v.pipe(
   ),
 );
 const pairBody = v.object({ code: v.string() });
+const registerRequestBody = v.object({
+  username: v.pipe(v.string(), v.trim(), v.minLength(2), v.maxLength(64)),
+  password: v.pipe(v.string(), v.minLength(8), v.maxLength(200)),
+  email: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(254))),
+  note: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(300))),
+});
 const connectExchangeBody = v.object({
   assertion: v.pipe(v.string(), v.minLength(16), v.maxLength(4096)),
 });
@@ -137,6 +146,7 @@ const signedIn = <E extends AppEnv>(
       username: user.username,
       role: user.role,
       permissions: buildPermissions(user.role, user.permissions),
+      ...(user.mustChangePassword === true && { mustChangePassword: true }),
     },
   };
 };
@@ -178,6 +188,115 @@ export default new Hono<AppEnv>()
       return c.json(signedIn(c, user, true), 200);
     } catch {
       return c.json({ error: "Login failed" }, 500);
+    }
+  })
+  // A visitor asks for an account; an admin approves or denies it later.
+  // The password is hashed right away - the admin never handles it.
+  .post("/register-request", validate("json", registerRequestBody), async (c) => {
+    try {
+      if (isOidcOnly()) {
+        return c.json(
+          {
+            error: "password_sign_in_disabled",
+            message: "Password sign-in is turned off on this server.",
+          },
+          403,
+        );
+      }
+      const body = c.req.valid("json");
+      const username = body.username.trim().toLowerCase();
+      if (userOps.getUserByUsername(username)) {
+        return c.json({ error: "Username already exists" }, 409);
+      }
+      const strength = requirePasswordStrength(body.password);
+      if (!strength.valid) {
+        return c.json({ error: strength.error || "Password is too weak" }, 400);
+      }
+      // The address is where a password reset (and occasional maintenance
+      // notices) go, so an account request without one cannot be recovered.
+      const email = cleanEmail(body.email);
+      if (!email.ok) return c.json({ error: email.error }, 400);
+      if (!email.value) {
+        return c.json(
+          { error: "Add your email address - it is only used for password resets and server notices" },
+          400,
+        );
+      }
+      // A device already approved onto the tailnet does not need a second
+      // approval for its account (server setting, off by default).
+      const { isTailnetAddress, readTailnetConfig } = await import(
+        "../fork/tailnet/accessRequests.ts"
+      );
+      if (readTailnetConfig().autoApproveAccounts && isTailnetAddress(c.var.clientIp)) {
+        const created = userOps.createUser(
+          username,
+          hashPassword(body.password),
+          "user",
+          null,
+          true,
+          false,
+          null,
+          email.value,
+        );
+        if (!created) return c.json({ error: "Failed to create user" }, 500);
+        return c.json(
+          {
+            created: true,
+            message: "Account created - sign in with your username and password.",
+          },
+          201,
+        );
+      }
+      const pending = db
+        .prepare<[], { n: number }>(
+          "SELECT COUNT(*) AS n FROM registration_requests WHERE status = 'pending'",
+        )
+        .get();
+      if (Number(pending?.n ?? 0) >= 50) {
+        return c.json({ error: "Too many requests are waiting; try again later" }, 429);
+      }
+      const inserted = db
+        .prepare(
+          `INSERT INTO registration_requests (username, password_hash, email, note, created_at, user_agent, ip_address)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          username,
+          hashPassword(body.password),
+          email.value,
+          body.note || null,
+          Date.now(),
+          c.req.header("user-agent") || null,
+          c.var.clientIp || null,
+        );
+      // Tell the admins right away; the inbox item opens the approval page.
+      const requestId = Number(inserted.lastInsertRowid);
+      const admins = db
+        .prepare<[], { id: number }>("SELECT id FROM users WHERE role = 'admin' AND status = 'active'")
+        .all();
+      for (const admin of admins) {
+        dbOps.upsertInboxItem({
+          userId: admin.id,
+          kind: "accountRequest",
+          sourceKey: String(requestId),
+          title: `${username} wants an account`,
+          subtitle: body.note || "Tap to approve or deny",
+          href: "/settings/users",
+          metadata: { requestId, username },
+        });
+      }
+      return c.json(
+        {
+          requested: true,
+          message: "Request sent. An admin has to approve it before you can sign in.",
+        },
+        202,
+      );
+    } catch (error) {
+      if (/UNIQUE/i.test(error instanceof Error ? error.message : String(error))) {
+        return c.json({ error: "A request for this name is already waiting" }, 409);
+      }
+      return c.json({ error: "Could not send the account request" }, 500);
     }
   })
   .post("/pair", validate("json", pairBody), (c) => {

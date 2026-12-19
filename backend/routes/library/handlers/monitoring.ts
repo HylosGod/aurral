@@ -51,7 +51,7 @@ export default new Hono<AppEnv>()
     validate("json", previewInput),
     async (c) => {
       const mbid = c.req.param("mbid");
-      if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+      if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
       try {
         const result = await libraryManager.previewArtistMonitoring(mbid, c.req.valid("json"));
         if (isFailure(result)) return sendFailure(c, result);
@@ -111,7 +111,7 @@ export default new Hono<AppEnv>()
   })
   .get("/monitoring/exclusions", requireAuth, noCache, validate("query", exclusionsQuery), (c) => {
     const artistMbid = String(c.req.valid("query").artistMbid || "").trim();
-    if (artistMbid && !UUID_REGEX.test(artistMbid)) {
+    if (artistMbid && !artistMbid.startsWith("fork-artist-") && !UUID_REGEX.test(artistMbid)) {
       return c.json({ error: "Invalid MBID format" }, 400);
     }
     try {

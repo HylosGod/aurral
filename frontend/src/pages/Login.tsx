@@ -22,7 +22,7 @@ import {
   randomBase64Url,
   sha256Base64Url,
 } from "../hosted/connectAuth.ts";
-import { asApiError, setStoredAuth } from "../utils/api/core.ts";
+import { apiFetch, asApiError, setStoredAuth } from "../utils/api/core.ts";
 import { authClient } from "../utils/api/clients/auth.ts";
 import { parseResponse } from "hono/client";
 import { DESKTOP_HUB_SIGN_IN_FEATURE, DESKTOP_OIDC_SIGN_IN_FEATURE } from "../../../lib/desktop.ts";
@@ -600,6 +600,125 @@ function useOidcSignIn({
   return { oidcPhase, handleOidcLogin };
 }
 
+function LoginRequestAccount() {
+  const [open, setOpen] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await apiFetch("/api/auth/register-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password, email, note: note || undefined }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        error?: unknown;
+        message?: unknown;
+      } | null;
+      if (!response.ok) {
+        setError(String(data?.error || data?.message || `HTTP ${response.status}`));
+        return;
+      }
+      setMessage(String(data?.message || "Request sent. An admin has to approve it."));
+      setUsername("");
+      setPassword("");
+      setEmail("");
+      setNote("");
+    } catch {
+      setError("Could not send the request");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open) {
+    return (
+      <button type="button" className="login-local-toggle" onClick={() => setOpen(true)}>
+        Need an account? Request one
+      </button>
+    );
+  }
+  return (
+    <form className="login-form" onSubmit={submit}>
+      <div className="login-fields">
+        <div className="login-field">
+          <input
+            className="login-input"
+            placeholder="Username"
+            value={username}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            minLength={2}
+            maxLength={64}
+            onChange={(event) => setUsername(event.target.value)}
+          />
+        </div>
+        <div className="login-field">
+          <input
+            className="login-input"
+            type="password"
+            placeholder="Password"
+            autoComplete="new-password"
+            value={password}
+            required
+            minLength={8}
+            maxLength={200}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </div>
+        <div className="login-field">
+          <input
+            className="login-input"
+            type="email"
+            placeholder="Email"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </div>
+        <p className="login-note">
+          Your email is only used to reset your password if you forget it, and for occasional
+          server maintenance notices.
+        </p>
+        <div className="login-field">
+          <input
+            className="login-input"
+            placeholder="Who are you? (optional)"
+            value={note}
+            maxLength={300}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </div>
+      </div>
+      {error ? (
+        <p className="login-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {message ? <p className="login-note">{message}</p> : null}
+      <button type="submit" className="btn btn-secondary btn--full" disabled={busy}>
+        {busy ? "Sending…" : "Request account"}
+      </button>
+    </form>
+  );
+}
+
 function LoginLocalFallback({
   error,
   passwordSignIn,
@@ -753,6 +872,8 @@ const Login = () => {
             onShowLocalForm={() => setShowLocalForm(true)}
           />
         )}
+
+        {passwordSignIn ? <LoginRequestAccount /> : null}
 
         <LoginHostedFooter />
       </div>

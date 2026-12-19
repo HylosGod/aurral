@@ -124,6 +124,20 @@ function normalizeIntegrations(raw: StoredIntegrations | undefined) {
   };
 }
 
+function normalizeSmtp(smtp: SavedSettings["smtp"]) {
+  const port = Number(smtp?.port);
+  return {
+    enabled: smtp?.enabled === true,
+    host: smtp?.host ?? "",
+    port: Number.isFinite(port) && port >= 1 && port <= 65535 ? Math.floor(port) : 587,
+    secure: smtp?.secure === true,
+    username: smtp?.username ?? "",
+    fromAddress: smtp?.fromAddress ?? "",
+    fromName: smtp?.fromName ?? "",
+    hasPassword: smtp?.hasPassword === true,
+  };
+}
+
 function normalizeInbox(inbox: SavedSettings["inbox"]) {
   return {
     releases: inbox?.releases !== false,
@@ -142,6 +156,7 @@ export const normalizeSettings = (savedSettings: SavedSettings) => {
     downloadFolderPath: String(savedSettings.downloadFolderPath || "").trim(),
     pathMappings: Array.isArray(savedSettings.pathMappings) ? savedSettings.pathMappings : [],
     inbox: normalizeInbox(savedSettings.inbox),
+    smtp: normalizeSmtp(savedSettings.smtp),
     qualityProfile,
     security: {
       ...savedSettings.security,

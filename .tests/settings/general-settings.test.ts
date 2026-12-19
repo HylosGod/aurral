@@ -83,6 +83,47 @@ test("turning aurral.org accounts off survives a save and later saves", async ()
   assert.equal(dbOps.getSettings().security.aurralAccounts, false);
 });
 
+test("saving default permissions works before email is set up", async () => {
+  const { postSettings } = captureSettingsRoutes();
+  const defaultPermissions = {
+    accessPlaylists: true,
+    addArtist: true,
+    addAlbum: true,
+    changeMonitoring: false,
+    deleteArtist: false,
+    deleteAlbum: false,
+    deleteTrack: false,
+  };
+  const saved = await postSettings({
+    smtp: {
+      enabled: false,
+      host: "",
+      port: 587,
+      secure: false,
+      username: "",
+      fromAddress: "",
+      fromName: "",
+      hasPassword: false,
+    },
+    security: { localNetworkBypass: { enabled: false }, defaultPermissions },
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(dbOps.getSettings().security.defaultPermissions, defaultPermissions);
+  const { body } = await captureSettingsRoutes().getSettings();
+  const smtp = (body as unknown as { smtp?: { enabled?: boolean; fromAddress?: string } }).smtp;
+  assert.equal(smtp?.enabled, false);
+  assert.equal(smtp?.fromAddress, "");
+});
+
+test("email cannot be enabled without a sender address", async () => {
+  const { postSettings } = captureSettingsRoutes();
+  const saved = await postSettings({
+    smtp: { enabled: true, host: "smtp.example.com", fromAddress: "" },
+  });
+  assert.equal(saved.statusCode, 400);
+  assert.match(JSON.stringify(saved.body), /sender address/i);
+});
+
 test("turning aurral.org accounts off takes Aurral Connect offline right away", async () => {
   const { setConnectConfig } = await import("../../backend/services/connect/connectStore.ts");
   const { getConnectStatus, stopConnect, syncConnect } =

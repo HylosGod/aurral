@@ -1,0 +1,51 @@
+# Beets config for the live worker (deploy/beetsd/beetsd.sh).
+# Copy to ./beets-config/config.yaml, then add your own API tokens at the
+# bottom - they are personal and are never shipped in this repository.
+
+directory: /mnt/music
+library: /beets/config/library.db
+asciify_paths: no
+
+ignore:
+  - .aurral-slskd-shared
+  - .Trash-1000
+
+# Nothing is copied or moved: tags are written in place.
+import:
+  copy: no
+  move: no
+  write: yes
+  autotag: yes
+  incremental: yes
+  quiet: no
+  log: /beets/config/import.log
+
+paths:
+  default: $albumartist/$album%aunique{}/$track $title
+  singleton: $artist/Non-Album/$title
+  comp: Compilations/$album%aunique{}/$track $title
+
+plugins:
+  - musicbrainz
+  - chroma
+  - deezer
+  - bandcamp
+  - spotify
+  - discogs
+  - beatport4
+  - duplicates
+  - fetchart
+  - embedart
+  - lyrics
+  - lastgenre
+
+# --- Credentials: fill in only what you use --------------------------------
+# discogs:
+#   user_token: YOUR_DISCOGS_TOKEN
+# acoustid:
+#   apikey: YOUR_ACOUSTID_KEY
+# spotify:
+#   client_id: YOUR_SPOTIFY_CLIENT_ID
+#   client_secret: YOUR_SPOTIFY_CLIENT_SECRET
+# lastfm:
+#   api_key: YOUR_LASTFM_KEY

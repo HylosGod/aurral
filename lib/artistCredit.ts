@@ -93,9 +93,24 @@ export const COMBINED_ARTIST_CREDIT_PATTERN =
 const EXPLICIT_CREDIT_JOINER_SOURCE = "\\s*(?:;|\\s+(?:feat\\.?|ft\\.?|featuring|with)\\s+)\\s*";
 const ALL_CREDIT_JOINER_SOURCE =
   "\\s*(?:,|;|\\s+[&/+]\\s+|\\s+and\\s+|\\s+(?:feat\\.?|ft\\.?|featuring|with|vs\\.?|x|×)\\s+)\\s*";
-const EXPLICIT_CREDIT_JOINER = new RegExp(EXPLICIT_CREDIT_JOINER_SOURCE, "iu");
+export const EXPLICIT_CREDIT_JOINER = new RegExp(EXPLICIT_CREDIT_JOINER_SOURCE, "iu");
 const ALL_CREDIT_JOINER = new RegExp(ALL_CREDIT_JOINER_SOURCE, "iu");
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+const CREDIT_BEFORE = `(?:^|[;,/\\0(]\\s*|\\s+(?:&|and|feat\\.?|ft\\.?|featuring|with|vs\\.?|x|×)\\s+)`;
+const CREDIT_AFTER = `(?:$|\\s*[;,/\\0)]|\\s+(?:&|and|feat\\.?|ft\\.?|featuring|with|vs\\.?|x|×)\\s+)`;
+
+/** True when `name` is one of the artists in a combined credit string. */
+export function matchesArtistCredit(
+  credit: string | null | undefined,
+  name: string | null | undefined,
+) {
+  const needle = text(name);
+  const haystack = text(credit);
+  if (!needle || !haystack) return false;
+  if (haystack.toLowerCase() === needle.toLowerCase()) return true;
+  return new RegExp(`${CREDIT_BEFORE}${escapeRegExp(needle)}${CREDIT_AFTER}`, "i").test(haystack);
+}
 
 const protectKnownArtistNames = (value: string, knownNames: readonly string[]) => {
   const uniqueKnown = [...new Set(knownNames.map((name) => name.trim()).filter(Boolean))].sort(
@@ -118,6 +133,18 @@ const protectKnownArtistNames = (value: string, knownNames: readonly string[]) =
     segment.replace(/\uE000(\d+)\uE001/gu, (_, index: string) => placeholders[Number(index)] ?? "");
   return { text: masked, restore };
 };
+
+/**
+ * First artist of a combined credit: "Jack Harlow Feat. DaBaby & Lil Wayne"
+ * is Jack Harlow's artist entry, the rest are featured credits. Only explicit
+ * joiners split, so "Earth, Wind & Fire" or "Simon & Garfunkel" stay whole.
+ */
+export function leadArtistName(credit: string | null | undefined) {
+  const value = text(credit);
+  if (!value) return "";
+  const [first] = value.split(EXPLICIT_CREDIT_JOINER).map(text).filter(Boolean);
+  return first || value;
+}
 
 export const splitCreditNameForMbidCount = (
   artistName: string | null | undefined,

@@ -31,6 +31,12 @@ export type YoutubeSongResult = {
   cover: string | null;
 };
 
+export type YoutubeArtistResult = {
+  id: string;
+  name: string;
+  image: string | null;
+};
+
 export type ArtistMusicVideo = {
   videoId: string;
   embedUrl: string;
@@ -62,6 +68,8 @@ const createSession = async () => {
     MusicShelf: YTNodes.MusicShelf,
     MusicTwoRowItem: YTNodes.MusicTwoRowItem,
     MusicResponsiveListItem: YTNodes.MusicResponsiveListItem,
+    MusicDetailHeader: YTNodes.MusicDetailHeader,
+    MusicResponsiveHeader: YTNodes.MusicResponsiveHeader,
   };
 };
 
@@ -211,6 +219,223 @@ export const youtubeSongSearch = {
         },
       ];
     });
+  },
+};
+
+export const youtubeArtistSearch = {
+  async search(query: string): Promise<YoutubeArtistResult[]> {
+    const { youtube } = await getSession();
+    const results = await youtube.music.search(query, { type: "artist" });
+    return (results.artists?.contents ?? []).flatMap((row) => {
+      if (row.item_type !== "artist" || !row.id || !row.name) return [];
+      const [cover] = row.thumbnails;
+      return [
+        {
+          id: row.id,
+          name: row.name,
+          image: cover ? cover.url.replace(/=w\d+-h\d+/u, "=w540-h540") : null,
+        },
+      ];
+    });
+  },
+};
+
+export type YoutubeTrackResult = {
+  title: string;
+  artists: string[];
+  durationSec: number | null;
+  trackNumber: number | null;
+  discNumber: number | null;
+};
+
+export type YoutubeAlbumResult = {
+  id: string;
+  title: string;
+  artists: string[];
+  year: string | null;
+  cover: string | null;
+  primaryType: string | null;
+};
+
+export type YoutubeAlbumDetails = YoutubeAlbumResult & { tracks: YoutubeTrackResult[] };
+
+const artworkUrl = (thumbnails: { url: string }[] | null | undefined, size = "=w1200-h1200") => {
+  const [cover] = thumbnails ?? [];
+  return cover ? cover.url.replace(/=w\d+-h\d+/u, size) : null;
+};
+
+const albumType = (heading: string) => {
+  if (/single/i.test(heading)) return "Single";
+  if (/\bep\b/i.test(heading)) return "EP";
+  return "Album";
+};
+
+export const youtubeAlbumSearch = {
+  async search(query: string): Promise<YoutubeAlbumResult[]> {
+    const { youtube, MusicTwoRowItem, MusicResponsiveListItem } = await getSession();
+    const results = await youtube.music.search(query, { type: "album" });
+    return (results.albums?.contents ?? []).flatMap((row) => {
+      if (row.is(MusicTwoRowItem)) {
+        if (!row.id || !row.title) return [];
+        return [
+          {
+            id: row.id,
+            title: row.title.toString(),
+            artists: (row.artists ?? []).map((artist) => artist.name),
+            year: row.year ?? null,
+            cover: artworkUrl(row.thumbnail),
+            primaryType: "Album",
+          },
+        ];
+      }
+      if (row.is(MusicResponsiveListItem)) {
+        if (row.item_type !== "album" || !row.id || !row.title) return [];
+        return [
+          {
+            id: row.id,
+            title: row.title,
+            artists: (row.artists ?? []).map((artist) => artist.name),
+            year: row.year ?? null,
+            cover: artworkUrl(row.thumbnails),
+            primaryType: "Album",
+          },
+        ];
+      }
+      return [];
+    });
+  },
+};
+
+type Thumb = { url: string };
+type AlbumRowLike = {
+  id?: string;
+  title: { toString(): string };
+  artists?: { name: string }[];
+  year?: string;
+  thumbnail: Thumb[];
+};
+type ResponsiveAlbumLike = {
+  id?: string;
+  title?: string;
+  item_type?: string;
+  artists?: { name: string }[];
+  year?: string;
+  thumbnails: Thumb[];
+};
+
+const readAlbumRow = (item: AlbumRowLike, primaryType: string): YoutubeAlbumResult | null => {
+  if (!item.id) return null;
+  const title = item.title.toString().trim();
+  if (!title) return null;
+  return {
+    id: item.id,
+    title,
+    artists: (item.artists ?? []).map((entry) => entry.name),
+    year: item.year ?? null,
+    cover: artworkUrl(item.thumbnail),
+    primaryType,
+  };
+};
+
+const readResponsiveAlbum = (
+  item: ResponsiveAlbumLike,
+  primaryType: string,
+): YoutubeAlbumResult | null => {
+  if (item.item_type !== "album" || !item.id || !item.title) return null;
+  return {
+    id: item.id,
+    title: item.title,
+    artists: (item.artists ?? []).map((entry) => entry.name),
+    year: item.year ?? null,
+    cover: artworkUrl(item.thumbnails),
+    primaryType,
+  };
+};
+
+export const youtubeArtistCatalog = {
+  async fetch(browseId: string): Promise<YoutubeAlbumResult[]> {
+    const { youtube, MusicCarouselShelf, MusicShelf, MusicTwoRowItem, MusicResponsiveListItem } =
+      await getSession();
+    const artist = await youtube.music.getArtist(browseId);
+    const seen = new Set<string>();
+    const albums: YoutubeAlbumResult[] = [];
+    const add = (album: YoutubeAlbumResult) => {
+      if (seen.has(album.id)) return;
+      seen.add(album.id);
+      albums.push(album);
+    };
+    for (const section of artist.sections) {
+      let heading = "";
+      if (section.is(MusicCarouselShelf)) heading = section.header?.title.text ?? "";
+      else if (section.is(MusicShelf)) heading = section.title.text ?? "";
+      if (!/album|single|\bep\b/i.test(heading)) continue;
+      const primaryType = albumType(heading);
+      for (const item of section.contents) {
+        let album: YoutubeAlbumResult | null = null;
+        if (item.is(MusicTwoRowItem)) album = readAlbumRow(item, primaryType);
+        else if (item.is(MusicResponsiveListItem)) {
+          album = readResponsiveAlbum(item, primaryType);
+        }
+        if (album) add(album);
+      }
+    }
+    return albums;
+  },
+};
+
+type ResponsiveTrackLike = {
+  title?: string;
+  artists?: { name: string }[];
+  duration?: { seconds: number };
+};
+
+const readAlbumTracks = (contents: ResponsiveTrackLike[]): YoutubeTrackResult[] =>
+  contents.flatMap((entry, index) => {
+    const title = entry.title?.trim();
+    if (!title) return [];
+    return [
+      {
+        title,
+        artists: (entry.artists ?? []).map((candidate) => candidate.name),
+        durationSec: entry.duration?.seconds ?? null,
+        trackNumber: index + 1,
+        discNumber: null,
+      },
+    ];
+  });
+
+export const youtubeAlbumDetails = {
+  async fetch(albumId: string): Promise<YoutubeAlbumDetails | null> {
+    const { youtube, MusicDetailHeader, MusicResponsiveHeader } = await getSession();
+    const album = await youtube.music.getAlbum(albumId);
+    const header = album.header;
+    if (!header) return null;
+    let title = "";
+    let artist = "";
+    let year: string | null = null;
+    let cover: string | null = null;
+    if (header.is(MusicDetailHeader)) {
+      title = header.title.toString();
+      artist = header.author?.name ?? "";
+      year = header.year || null;
+      cover = artworkUrl(header.thumbnails);
+    } else if (header.is(MusicResponsiveHeader)) {
+      title = header.title.toString();
+      artist = header.strapline_text_one.toString();
+      year = header.second_subtitle.toString() || null;
+      cover = artworkUrl(header.thumbnail?.contents);
+    }
+    if (!title) return null;
+    const tracks = readAlbumTracks(album.contents);
+    return {
+      id: albumId,
+      title,
+      artists: artist ? [artist] : [],
+      year,
+      cover,
+      primaryType: "Album",
+      tracks,
+    };
   },
 };
 

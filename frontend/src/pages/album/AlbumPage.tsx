@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlertCircle, DownloadCloud, EyeOff, Share } from "../../components/icons";
+import { AlertCircle, DownloadCloud, EyeOff, RefreshCw, Share } from "../../components/icons";
 import AddActionButton from "../../components/AddActionButton";
 import { DotLoader } from "../../components/DotLoader";
 import { FriendDot } from "../../components/FriendSourceDot";
@@ -45,13 +45,17 @@ import {
 import { useQueueTrackActions } from "../../hooks/useQueueTrackActions";
 import { useShareAction } from "../../hooks/useShareAction";
 import { readAlbumRouteState } from "../../navigation/albumRoute.tsx";
-import { queryClient } from "../../queryClient.ts";
+import { queryClient, queryKeys } from "../../queryClient.ts";
 import {
   libraryAlbumLookupQueryOptions,
   releaseGroupDetailsQueryOptions,
 } from "../../queryOptions.ts";
 import { asApiError } from "../../utils/api/core.ts";
-import { type ReleaseGroupTrack } from "../../utils/api/endpoints/artists.ts";
+import {
+  getReleaseGroupEditions,
+  getReleaseGroupTracks,
+  type ReleaseGroupTrack,
+} from "../../utils/api/endpoints/artists.ts";
 import { useReleaseGroupTracks } from "../../hooks/useReleaseGroupTracks.ts";
 import { formatArtistCredit } from "../../../../lib/artistCredit.ts";
 import { buildAlbumAddAction, countReleaseTracks } from "../../utils/albumAddAction";
@@ -474,23 +478,35 @@ function buildAlbumMenuItems(params: {
   title: string;
   artistName: string;
   releaseTracks: ReleaseGroupTrack[];
+  refreshMetadata: () => void;
+  refreshingMetadata: boolean;
 }): LibraryMenuItem[] {
+  const refreshItem: LibraryMenuItem = {
+    id: "refresh-metadata",
+    label: "Refresh metadata",
+    icon: RefreshCw,
+    disabled: params.refreshingMetadata || !params.releaseGroupMbid,
+    onSelect: params.refreshMetadata,
+  };
   if (params.libraryAlbum) {
-    return params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
-      queueItems: params.actions.collectionQueueItems(
-        params.loadAlbumDetail,
-        !params.albumPlayable,
-        {
-          seed: { albumIds: [String(params.libraryAlbum.id)] },
-          label: params.libraryAlbum.title || "Album",
-        },
-      ),
-      addToPlaylistItem: params.actions.albumAddToPlaylistItem(
-        params.libraryAlbum,
-        params.loadAlbumDetail,
-      ),
-      monitoringItem: params.albumMonitoringMenuItem,
-    });
+    return [
+      ...params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
+        queueItems: params.actions.collectionQueueItems(
+          params.loadAlbumDetail,
+          !params.albumPlayable,
+          {
+            seed: { albumIds: [String(params.libraryAlbum.id)] },
+            label: params.libraryAlbum.title || "Album",
+          },
+        ),
+        addToPlaylistItem: params.actions.albumAddToPlaylistItem(
+          params.libraryAlbum,
+          params.loadAlbumDetail,
+        ),
+        monitoringItem: params.albumMonitoringMenuItem,
+      }),
+      refreshItem,
+    ];
   }
   return [
     ...params.getQueueItems(params.preview.getQueueTracks(), { source: params.playbackSource }),
@@ -523,6 +539,7 @@ function buildAlbumMenuItems(params: {
           params.title,
         ),
     },
+    refreshItem,
   ];
 }
 
@@ -1564,7 +1581,7 @@ function AlbumPage() {
   const [searchParams] = useSearchParams();
   const locationState = useMemo(() => readAlbumRouteState(location.state), [location.state]);
   const { hasPermission } = useAuth();
-  const { showError } = useToast();
+  const { showError, showSuccess } = useToast();
   const share = useShareAction();
   const { isShuffleEnabled } = useAudioQueue();
   const getQueueItems = useQueueTrackActions();
@@ -1596,6 +1613,29 @@ function AlbumPage() {
     trackParam: searchParams.get("track") || "",
     getQueueItems,
   });
+  const [refreshingMetadata, setRefreshingMetadata] = useState(false);
+  const refreshMetadata = async () => {
+    const mbid = rel.releaseGroupMbid;
+    if (!mbid || refreshingMetadata) return;
+    setRefreshingMetadata(true);
+    try {
+      await Promise.all([
+        getReleaseGroupTracks(mbid, { release: rel.editions.previewRelease, refresh: true }),
+        getReleaseGroupEditions(mbid, { refresh: true }),
+      ]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.releaseGroupTracks(mbid).slice(0, 3) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.releaseGroupEditions(mbid) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.releaseGroupDetails(mbid) }),
+        queryClient.invalidateQueries({ queryKey: ["release-group-cover", mbid] }),
+      ]);
+      showSuccess("Metadata refreshed");
+    } catch (error) {
+      showError(getApiErrorMessage(error, "Could not refresh metadata"));
+    } finally {
+      setRefreshingMetadata(false);
+    }
+  };
   const { downloadAlbum, requesting } = useAlbumDownload({
     releaseGroupMbid: rel.releaseGroupMbid,
     albumTitle: rel.title,
@@ -1725,6 +1765,8 @@ function AlbumPage() {
               title: rel.title,
               artistName: rel.artistName,
               releaseTracks: view.releaseTracks,
+              refreshMetadata: () => void refreshMetadata(),
+              refreshingMetadata,
             })}
           />
         }

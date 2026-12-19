@@ -60,6 +60,7 @@ import {
   downloadTrackToLibrary,
   getLibraryTrackReplacementJob,
   invalidateLibraryViews,
+  markLibraryTrackClean,
   refreshLibraryAlbumTags,
   refreshLibraryArtistTags,
   reSearchLibraryTrack,
@@ -70,6 +71,7 @@ import {
   type CustomArtworkResult,
 } from "../../utils/api/endpoints/library.ts";
 import { buildAuthenticatedApiUrl } from "../../utils/api/core.ts";
+import { streamQualityParams } from "../../utils/streamQuality.ts";
 import {
   type LibraryAlbum,
   type LibraryArtist,
@@ -82,6 +84,7 @@ import {
   yearOf,
 } from "../../utils/libraryPageData.ts";
 import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import { SourceReplacePickerContent } from "../../components/SourceReplacePicker";
 import { isAwaitingRelease } from "../../utils/albumStatus.ts";
 import { describeArtistMonitoringChange } from "../../utils/artistMonitoring.ts";
 import { describeMonitoringError, getAlbumMonitoredState } from "../../utils/monitoring.ts";
@@ -199,6 +202,12 @@ const hasAurralTrackFile = (track: LibraryTrack) =>
 const hasDeletableTrackFile = (track: LibraryTrack) =>
   track.files.some((file) => file.available && file.source !== "readonly");
 
+const artistIsMonitored = (artist: LibraryArtist) =>
+  Boolean(
+    artist.managed &&
+    ("monitored" in artist ? artist.monitored === true : artist.metadata?.monitored === true),
+  );
+
 const firstAvailableAurralFile = (track: LibraryTrack) =>
   track.files.find((file) => file.source === "aurral" && file.available) || null;
 
@@ -301,6 +310,12 @@ function formatTrackDownloadMessage(
   return `Added ${trackName} to your library`;
 }
 
+type OfflineBridge = { save(url: string): void; saved?(url: string): boolean };
+
+/** The native shell exposes this; a normal browser has no offline store. */
+const offlineBridge = (): OfflineBridge | null =>
+  (globalThis as { AurralOffline?: OfflineBridge }).AurralOffline ?? null;
+
 function resolveLibraryStreamUrl(
   file: ReturnType<typeof firstAvailableFile>,
   album: LibraryAlbum | null | undefined,
@@ -308,8 +323,10 @@ function resolveLibraryStreamUrl(
 ) {
   if (file?.previewUrl) return file.previewUrl;
   if (!file || !album) return "";
+  // Wi-Fi/cellular quality choice (Lossless sends no transcoding params).
   return buildAuthenticatedApiUrl(
     `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(trackId)}`,
+    streamQualityParams(),
   );
 }
 
@@ -956,6 +973,36 @@ export function useLibraryActions({
     [canAddTracks, isPreviewLibrary, showError, showSuccess],
   );
 
+  const handleMarkLibraryTrackClean = useCallback(
+    async (track: LibraryPageTrack, album: LibraryAlbum) => {
+      if (!track.id || !album.id || isPreviewLibrary || !canAddTracks) return;
+      const key = `${track.id}:${album.id}`;
+      setTrackResearchStates((current) => ({ ...current, [key]: true }));
+      try {
+        const result: unknown = await markLibraryTrackClean(track.id, { albumId: album.id });
+        const sameProvider =
+          typeof result === "object" &&
+          result !== null &&
+          Reflect.get(result, "sameProvider") === true;
+        showSuccess(
+          sameProvider
+            ? `Blocked that copy and queued an explicit search on the same source for ${
+                track.title || "track"
+              }`
+            : `Queued an explicit replacement search for ${track.title || "track"}`,
+        );
+      } catch (requestError) {
+        showError(getApiErrorMessage(requestError, "Failed to queue a clean replacement search"));
+      } finally {
+        setTrackResearchStates((current) => {
+          const { [key]: _, ...rest } = current;
+          return rest;
+        });
+      }
+    },
+    [canAddTracks, isPreviewLibrary, showError, showSuccess],
+  );
+
   const handleReSearchLibraryAlbum = async (album: LibraryAlbum) => {
     if (isPreviewLibrary || !canAddTracks) return;
     setAlbumResearchStates((current) => ({ ...current, [album.id]: true }));
@@ -1159,22 +1206,15 @@ export function useLibraryActions({
     return albumMonitoring.getMenuItem(album);
   };
   const artistMonitoringMenuItem = (artist: LibraryArtist): LibraryMenuItem | null => {
-    if (
-      isPreviewLibrary ||
-      !canChangeMonitoring ||
-      !artist.mbid ||
-      isFriendOnlySources(artist.sources)
-    ) {
-      return null;
-    }
-    const savedMonitored = Boolean(
-      artist.managed &&
-      ("monitored" in artist ? artist.monitored === true : artist.metadata?.monitored === true),
-    );
+    if (isPreviewLibrary || !artist.mbid || isFriendOnlySources(artist.sources)) return null;
+    const savedMonitored = artistIsMonitored(artist);
     const monitored =
       pendingArtistMonitoring && String(pendingArtistMonitoring.id) === String(artist.id)
         ? pendingArtistMonitoring.monitored
         : savedMonitored;
+    // addArtist may put an unmonitored artist on the monitor list; stopping
+    // or otherwise changing monitoring needs changeMonitoring.
+    if (!canChangeMonitoring && (monitored || !canEditArtistMbid)) return null;
     return {
       id: "monitoring",
       label: monitored ? "Stop monitoring artist" : "Monitor artist",
@@ -1561,6 +1601,21 @@ export function useLibraryActions({
             onSelect: () => openLibraryRemoval({ kind: "album", entity: album }),
           }
         : null;
+    // Only in the native shell, which keeps saved audio on the phone.
+    const offline = offlineBridge();
+    const offlineItem: LibraryMenuItem | null = offline
+      ? {
+          id: "save-offline",
+          label: "Save album offline",
+          icon: Download,
+          onSelect: () => {
+            for (const track of getAlbumTracks(album)) {
+              const url = resolveLibraryStreamUrl(firstAvailableFile(track), album, track.id);
+              if (url) offline.save(url);
+            }
+          },
+        }
+      : null;
     return groupMenuItems(
       queueItems,
       [
@@ -1573,6 +1628,7 @@ export function useLibraryActions({
           icon: Info,
           onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
         },
+        offlineItem,
         ...extra,
       ],
       [
@@ -1750,6 +1806,26 @@ export function useLibraryActions({
           onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
         },
         {
+          id: "research-clean",
+          label: "Mark clean & replace",
+          icon: ScanSearch,
+          disabled: researchDisabled,
+          onSelect: () => handleMarkLibraryTrackClean(track, researchAlbum),
+        },
+        {
+          id: "research-source",
+          label: "Replace from source…",
+          icon: RefreshCw,
+          submenuContent: ({ closeMenu }) => (
+            <SourceReplacePickerContent
+              trackId={track.id}
+              albumId={researchAlbum.id}
+              trackTitle={track.title}
+              onClose={closeMenu}
+            />
+          ),
+        },
+        {
           id: "research-manual",
           label: "Find a file manually",
           icon: Search,
@@ -1765,6 +1841,26 @@ export function useLibraryActions({
         icon: RefreshCw,
         disabled: researchDisabled,
         onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
+      },
+      {
+        id: "research-clean",
+        label: "Mark clean & replace",
+        icon: ScanSearch,
+        disabled: researchDisabled,
+        onSelect: () => handleMarkLibraryTrackClean(track, researchAlbum),
+      },
+      {
+        id: "research-source",
+        label: "Replace from source…",
+        icon: RefreshCw,
+        submenuContent: ({ closeMenu }) => (
+          <SourceReplacePickerContent
+            trackId={track.id}
+            albumId={researchAlbum.id}
+            trackTitle={track.title}
+            onClose={closeMenu}
+          />
+        ),
       },
     ];
   };

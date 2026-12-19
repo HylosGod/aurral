@@ -20,12 +20,13 @@ export const SETTINGS_SECTIONS = [
   { id: "desktop", label: "Desktop", icon: Laptop, group: "account", desktopOnly: true },
   { id: "library", label: "Library", icon: Library, group: "music" },
   { id: "downloads", label: "Downloads", icon: Download, group: "music" },
+  // Fork wiring point (docs/FORK.md): upstream's hidden Metadata section, shown and moved below Downloads.
+  { id: "metadata", label: "Metadata providers", icon: Database, group: "music" },
   { id: "connect", label: "Connect", icon: Globe, group: "server" },
   { id: "users", label: "Users", icon: Users, group: "server" },
   { id: "notifications", label: "Notifications", icon: Bell, group: "server" },
   { id: "plugins", label: "Plugins", icon: Puzzle, group: "server" },
   { id: "system", label: "System", icon: Activity, group: "server" },
-  { id: "metadata", label: "Metadata", icon: Database, group: "server", hidden: true },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -208,6 +209,10 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     },
     News: { item: "news", keywords: "RSS articles feeds discovery" },
     Webhooks: "HTTP callbacks headers body events Gotify push ntfy Discord",
+    Email: {
+      item: "email",
+      keywords: "SMTP mail server password reset forgot password maintenance notice announce",
+    },
   },
   plugins: {
     Installed: "add-ons extensions integrations download sources playlist actions updates",
@@ -229,7 +234,9 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     Logs: { item: "logs", keywords: "errors warnings problems status" },
   },
   metadata: {
-    "Metadata server": "AurralBrainz data.aurral.org MusicBrainz provider base URL",
+    // Fork wiring point: provider, Beets and outside-index keywords (all on this one page).
+    "Metadata server":
+      "AurralBrainz data.aurral.org MusicBrainz provider base URL metadata providers AcoustID Deezer Spotify Discogs cover art lyrics LRCLIB Last.fm priority token Beets beet plugins outside index library sync identified",
   },
 };
 

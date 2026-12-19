@@ -1390,6 +1390,97 @@ const storeLibraryScanReads: Migration = (db) =>
     );
   `);
 
+// Account requests from the app: a visitor asks for an account, an admin
+// approves or denies it. Passwords are hashed when the request is made, so the
+// admin never sees or handles them.
+const addRegistrationRequests: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS registration_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      note TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      decided_by INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_registration_requests_status
+      ON registration_requests (status, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_requests_pending_name
+      ON registration_requests (lower(username)) WHERE status = 'pending';
+  `);
+
+// Where an account request came from, for the admin deciding on it.
+const captureRegistrationRequestOrigin: Migration = (db) => {
+  const has = (column: string) =>
+    Boolean(
+      db
+        .prepare<[string], { 1: number }>("SELECT 1 FROM pragma_table_info('registration_requests') WHERE name = ?")
+        .get(column),
+    );
+  if (!has("user_agent")) db.exec("ALTER TABLE registration_requests ADD COLUMN user_agent TEXT");
+  if (!has("ip_address")) db.exec("ALTER TABLE registration_requests ADD COLUMN ip_address TEXT");
+};
+
+// Access requests from the app before it can join the tailnet: a visitor asks,
+// an admin approves, the server mints a short-lived tagged tailnet key and the
+// app claims it once with its poll token.
+const addAccessRequests: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS access_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      email TEXT,
+      note TEXT,
+      device_name TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'denied', 'claimed')),
+      tailnet_key TEXT,
+      tailnet_address TEXT,
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      decided_by INTEGER,
+      claimed_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests (status, id);
+  `);
+
+// A clean replacement keeps its restrictions on the job: only explicit copies,
+// and (when the old file's origin is known) only the same provider. They must
+// survive restarts and retries, so they live in the database, not the payload.
+const storeCleanReplacementRestrictions: Migration = (db) => {
+  const hasColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
+  );
+  if (!hasColumn.get("require_explicit")) {
+    db.exec("ALTER TABLE download_jobs ADD COLUMN require_explicit INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!hasColumn.get("replacement_source")) {
+    db.exec("ALTER TABLE download_jobs ADD COLUMN replacement_source TEXT");
+  }
+};
+
+// Password recovery: an email address captured at sign-up is used to mail a
+// temporary password when an admin resets an account, and for occasional
+// maintenance notices. A reset forces the person to pick a new password on
+// their next sign-in.
+const addPasswordRecovery: Migration = (db) => {
+  const userColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('users') WHERE name = ?",
+  );
+  if (!userColumn.get("email")) db.exec("ALTER TABLE users ADD COLUMN email TEXT");
+  if (!userColumn.get("must_change_password")) {
+    db.exec("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0");
+  }
+  const requestColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('registration_requests') WHERE name = ?",
+  );
+  if (!requestColumn.get("email")) {
+    db.exec("ALTER TABLE registration_requests ADD COLUMN email TEXT");
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1449,6 +1540,11 @@ export const migrations: Migration[] = [
   addJobClaimGeneration,
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
+  storeCleanReplacementRestrictions,
+  addRegistrationRequests,
+  captureRegistrationRequestOrigin,
+  addAccessRequests,
+  addPasswordRecovery,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { requireFixture } from "../playlists/fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
+import { testUser } from "../helpers/userFixtures.ts";
 import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -255,6 +256,7 @@ async function callRoute<Body = RouteBody>(
     params?: Record<string, string>;
     query?: Record<string, string>;
   } = {},
+  requestApp: typeof app = app,
 ) {
   const [method, route] = key.split(" ");
   assert.ok(method !== undefined && route !== undefined);
@@ -262,7 +264,7 @@ async function callRoute<Body = RouteBody>(
     encodeURIComponent(requireFixture(params[name])),
   );
   const search = new URLSearchParams(query).toString();
-  const response = await app.request(
+  const response = await requestApp.request(
     `/library${pathname}${search && `?${search}`}`,
     body
       ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
@@ -421,6 +423,65 @@ test("monitoring an Aurral artist with the default rules queues its studio album
   assert.equal(monitoredAgain.statusCode, 200);
   await runQueuedMonitoringTasks();
   assert.equal(downloadTracker.getAll().length, 6);
+});
+
+test("addArtist may add an artist to monitoring, but changing or stopping it needs changeMonitoring", async () => {
+  const regular = signedInAs(
+    testUser(2, {
+      role: "user",
+      permissions: {
+        accessPlaylists: true,
+        addArtist: true,
+        addAlbum: true,
+        changeMonitoring: false,
+      },
+    }),
+  ).route("/", api);
+  const monitor = (monitoring: unknown) =>
+    callRoute(
+      "PUT /artists/:mbid",
+      { params: { mbid: artistMbid }, body: { monitoring, artistName: "Monitor Artist" } },
+      regular,
+    );
+
+  const added = await monitor({ monitored: true });
+  assert.equal(added.statusCode, 200);
+  assert.equal(added.body.monitored, true);
+  await runQueuedMonitoringTasks();
+
+  const stopped = await monitor({ monitored: false });
+  assert.equal(stopped.statusCode, 403);
+
+  const beforeRules = storedMonitoring();
+  assert.ok(beforeRules);
+  const retuned = await monitor(customRules({ catalog: "none" }));
+  assert.equal(retuned.statusCode, 403);
+  assert.deepEqual(storedMonitoring(), beforeRules);
+
+  const stoppedByAdmin = await callRoute("PUT /artists/:mbid", {
+    params: { mbid: artistMbid },
+    body: { monitoring: { monitored: false } },
+  });
+  assert.equal(stoppedByAdmin.statusCode, 200);
+  const monitoredAgain = await monitor({ monitored: true });
+  assert.equal(monitoredAgain.statusCode, 200);
+  await runQueuedMonitoringTasks();
+
+  const cannotAdd = signedInAs(
+    testUser(3, {
+      role: "user",
+      permissions: { addArtist: false, changeMonitoring: false },
+    }),
+  ).route("/", api);
+  const denied = await callRoute(
+    "PUT /artists/:mbid",
+    {
+      params: { mbid: otherArtistMbid },
+      body: { monitoring: { monitored: true }, artistName: "Other Artist" },
+    },
+    cannotAdd,
+  );
+  assert.equal(denied.statusCode, 403);
 });
 
 test.each(["aurral", "readonly"])(

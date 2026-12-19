@@ -16,6 +16,12 @@ import {
   type DownloadJob,
   type PipelineStep,
 } from "../downloadJobs/downloadTracker.ts";
+// Fork wiring point (import): temp-folder space gate.
+import {
+  HOLD_DELAY_SECONDS,
+  spaceGateHoldsMove,
+  spaceGateHoldsNewDownloads,
+} from "../../fork/spaceGate/gate.ts";
 import { deferForInactiveOwner } from "../downloadJobs/playlistOwnerStatus.ts";
 import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
@@ -288,6 +294,19 @@ async function handleAlbumSearch(
   if (!job || job.status === "failed" || job.status === "done") return null;
   startSearch(job, source);
   const release = await attemptRelease(payload, job);
+  if (release && !payload.manualSelection && !job.manualReplacementSearch) {
+    const { trySoundtrackLibraryConversion } = await import(
+      "../library/soundtrackLibrary.ts"
+    );
+    if (
+      await trySoundtrackLibraryConversion({
+        job,
+        groupJobs: albumGrabJobs(payload),
+        manifest: release,
+      })
+    )
+      return null;
+  }
   const denied = deniedAlbumSources([job, ...albumGrabJobs(payload)], source.id);
   let results: AlbumResult[];
   try {
@@ -774,6 +793,8 @@ async function handleDownload(
   if (!candidate || !v.is(trackResult, result)) {
     return helpers.failOrTryNextSource(payload, job, "No search result to download");
   }
+  // Fork wiring point (docs/FORK.md): space gate holds a source download before it starts.
+  if (spaceGateHoldsNewDownloads()) return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
   recordTrackJobDownloading(job);
   const joinOutcome = await joinExistingSourceDownload(payload, source, job, result);
   if (joinOutcome.stopped) return null;
@@ -988,8 +1009,16 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
   if (!job || job.status === "failed" || job.status === "done") return null;
   let imported = false;
   const settled = { ...payload, pendingId: null };
+  const downloaded = await downloadedFiles(payload, source);
+  // Fork wiring point (docs/FORK.md): space gate holds the album move into the Library.
+  if (
+    !payload.importedFiles &&
+    downloaded[0] &&
+    spaceGateHoldsMove(downloaded[0], resolveDownloadRoot())
+  )
+    return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
   const next = await finishAlbumGrab(settled, {
-    filePaths: await downloadedFiles(payload, source),
+    filePaths: downloaded,
     inPlace: Boolean(payload.importedFiles),
     preserveSource:
       Boolean(payload.pendingId) &&
@@ -1129,6 +1158,16 @@ function validateSourceDownloadFile(
   });
 }
 
+// Fork wiring point (docs/FORK.md): space gate holds the move into the Library.
+function holdForSpaceGate<Payload extends object>(
+  payload: Payload,
+  filePath: string,
+  inPlace: boolean,
+) {
+  if (inPlace || !spaceGateHoldsMove(filePath, resolveDownloadRoot())) return null;
+  return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
+}
+
 async function handleFinalize(
   payload: SourcePayload,
   source: DownloadSource,
@@ -1174,8 +1213,9 @@ async function handleFinalize(
       validation,
     });
   }
-  const inactiveOwner = deferForInactiveOwner(payload, job);
-  if (inactiveOwner) return inactiveOwner;
+  const deferred =
+    deferForInactiveOwner(payload, job) ?? holdForSpaceGate(payload, filePath, inPlace);
+  if (deferred) return deferred;
   return commitValidatedDownload({
     payload,
     source,

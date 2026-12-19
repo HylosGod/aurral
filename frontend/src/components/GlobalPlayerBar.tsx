@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { albumTrackArtist } from "../../../lib/artistCredit.ts";
+import { artistCreditParts } from "../utils/artistCreditParts.ts";
 import {
   ChevronDown,
   ChevronLeft,
@@ -29,12 +30,15 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Repeat,
   Repeat1,
+  ScanSearch,
   Share,
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Stop,
   Volume2,
   VolumeX,
@@ -57,6 +61,8 @@ import PlayerDevicesButton from "./PlayerDevicesButton";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcuts.ts";
+import { useNativePlayerBridge } from "../hooks/useNativePlayerBridge.ts";
+import { StreamQualityPicker } from "./StreamQualityPicker.tsx";
 import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
@@ -65,10 +71,13 @@ import PreviewChip from "./PreviewChip";
 import { DotLoader } from "./DotLoader";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
+import { markLibraryTrackClean } from "../utils/api/endpoints/library.ts";
+import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { trackDownloadActionLabel } from "../utils/trackDownloadLabel.ts";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
 import { radioSeedFor } from "../utils/audioQueue";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
+import { SourceReplacePickerContent } from "./SourceReplacePicker";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
 import { buildStaticPlaylistTrackPayload } from "../utils/staticPlaylists.ts";
 
@@ -203,6 +212,41 @@ function PlayerMetaLink({ label, path }: { label: string; path: string }) {
     );
   }
   return <>{label}</>;
+}
+
+/**
+ * Every artist in a combined credit links to its own page (the main artist to
+ * its artist page, the rest to a search for their name).
+ */
+function PlayerArtistLinks({
+  label,
+  primaryPath,
+  artistMbids,
+}: {
+  label: string;
+  primaryPath: string;
+  artistMbids?: string[];
+}) {
+  const parts = artistCreditParts(label, artistMbids?.length ?? 0);
+  if (parts.length <= 1) return <PlayerMetaLink label={label} path={primaryPath} />;
+  const pathFor = (index: number) => {
+    const mbid = String(artistMbids?.[index] ?? "").trim();
+    if (mbid) return `/artist/${encodeURIComponent(mbid)}`;
+    if (index === 0 && primaryPath) return primaryPath;
+    return `/search?q=${encodeURIComponent(parts[index] ?? "")}`;
+  };
+  return (
+    <>
+      {parts.map((part, index) => (
+        <span key={`${part}-${index}`}>
+          {index > 0 ? ", " : null}
+          <Link to={pathFor(index)} className="global-player__link">
+            {part}
+          </Link>
+        </span>
+      ))}
+    </>
+  );
 }
 
 function PlayerArtwork({
@@ -451,6 +495,7 @@ function buildTrackMeta(currentTrack: QueueTrack) {
     artistLabel,
     albumLabel,
     artistPath,
+    artistMbids: (currentTrack.artistMbids ?? []).map((mbid) => String(mbid)),
     albumLink,
     savePayload,
     playlistPayload,
@@ -631,7 +676,7 @@ function NowPlayingSheetMeta({
       ) : null}
       {artistLabel || albumLabel ? (
         <p className="now-playing__subtitle">
-          <PlayerMetaLink label={artistLabel} path={artistPath} />
+          <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={(currentTrack.artistMbids ?? []).map((mbid) => String(mbid))} />
           {artistLabel && albumLabel ? " · " : null}
           <PlayerMetaLink label={albumLabel} path={albumLink} />
         </p>
@@ -1108,7 +1153,7 @@ function DesktopPlayerTrackInfo({
         </div>
         {artistLabel || albumLabel ? (
           <span className="global-player__subtitle">
-            <PlayerMetaLink label={artistLabel} path={artistPath} />
+            <PlayerArtistLinks label={artistLabel} primaryPath={artistPath} artistMbids={(currentTrack.artistMbids ?? []).map((mbid) => String(mbid))} />
             {artistLabel && albumLabel ? " · " : null}
             <PlayerMetaLink label={albumLabel} path={albumLink} />
           </span>
@@ -1501,11 +1546,15 @@ function buildPlayerMenuItems({
   meta,
   canAddToLibrary,
   canAddToPlaylist,
+  canCleanReplace,
+  cleanReplaceBusy,
   savingKeys,
   onStartRadio,
   onShareTrack,
   onAddToLibrary,
+  onCleanReplace,
   onViewInfo,
+  onSaveOffline,
   loungeActive,
   onLoungeAction,
 }: {
@@ -1513,11 +1562,15 @@ function buildPlayerMenuItems({
   meta: ReturnType<typeof buildTrackMeta>;
   canAddToLibrary: boolean;
   canAddToPlaylist: boolean;
+  canCleanReplace: boolean;
+  cleanReplaceBusy: boolean;
   savingKeys: ReadonlySet<string>;
   onStartRadio: () => void;
   onShareTrack: () => void;
   onAddToLibrary: () => void;
+  onCleanReplace: () => void;
   onViewInfo: () => void;
+  onSaveOffline: (() => void) | null;
   loungeActive: boolean;
   onLoungeAction: () => void;
 }): LibraryMenuItem[] {
@@ -1555,6 +1608,32 @@ function buildPlayerMenuItems({
             onSelect: onAddToLibrary,
           }
         : null,
+      canCleanReplace
+        ? {
+            id: "clean-replace",
+            label: "Mark clean & replace",
+            description: "Block this copy and search the same source for an explicit version",
+            icon: ScanSearch,
+            disabled: cleanReplaceBusy,
+            onSelect: onCleanReplace,
+          }
+        : null,
+      canCleanReplace && currentTrack.libraryTrackId != null
+        ? {
+            id: "source-replace",
+            label: "Replace from source…",
+            description: "Search one chosen source for a new copy of this track",
+            icon: RefreshCw,
+            submenuContent: ({ closeMenu }: { closeMenu: () => void }) => (
+              <SourceReplacePickerContent
+                trackId={currentTrack.libraryTrackId ?? ""}
+                albumId={currentTrack.libraryAlbumId}
+                trackTitle={currentTrack.title}
+                onClose={closeMenu}
+              />
+            ),
+          }
+        : null,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
       !currentTrack.isPreview
         ? {
@@ -1564,8 +1643,62 @@ function buildPlayerMenuItems({
             onSelect: onViewInfo,
           }
         : null,
+      {
+        id: "stream-quality",
+        label: "Playback quality",
+        icon: SlidersHorizontal,
+        submenuContent: ({ closeMenu }) => <StreamQualityPicker onClose={closeMenu} />,
+      },
+      // Only in the native shell, which keeps saved audio on the phone.
+      onSaveOffline
+        ? { id: "save-offline", label: "Save offline", icon: Download, onSelect: onSaveOffline }
+        : null,
     ],
   );
+}
+
+type CleanReplaceAction = {
+  allowed: boolean;
+  busy: boolean;
+  run: () => void;
+};
+
+// A player track that is also a library track can be marked clean from the
+// three-dot menu. The old file stays until an explicit replacement lands.
+function useCleanReplaceAction(currentTrack: QueueTrack | null): CleanReplaceAction {
+  const { addToast } = useToast();
+  const { hasPermission } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const trackId = currentTrack?.libraryTrackId ?? null;
+  const albumId = currentTrack?.libraryAlbumId ?? null;
+  const allowed = trackId != null && albumId != null && hasPermission("addAlbum");
+  const run = () => {
+    if (!allowed || busy) return;
+    setBusy(true);
+    void markLibraryTrackClean(trackId, { albumId })
+      .then((result: unknown) => {
+        const sameProvider =
+          typeof result === "object" &&
+          result !== null &&
+          Reflect.get(result, "sameProvider") === true;
+        addToast(
+          {
+            message: sameProvider
+              ? "Blocked that copy and queued an explicit search on the same source"
+              : "Queued an explicit replacement search",
+          },
+          "success",
+        );
+      })
+      .catch((error) => {
+        addToast(
+          { message: getApiErrorMessage(error, "Failed to queue a clean replacement search") },
+          "error",
+        );
+      })
+      .finally(() => setBusy(false));
+  };
+  return { allowed, busy, run };
 }
 
 function resolveNowPlayingTitle(
@@ -1596,12 +1729,21 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const startRadio = useStartRadio();
   const { addToast } = useToast();
   const favorite = usePlayerFavorite(isActive ? currentTrack : null);
+  // Lets the native shell drive the player and mirror it in the media controls.
+  useNativePlayerBridge({
+    favorite: { active: favorite?.active, pending: favorite?.pending, toggle: favorite?.toggle },
+  });
   const { hasPermission } = useAuth();
   const { lounge, startLounge } = useLounge();
   const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
   const location = useLocation();
   const [trackInfo, setTrackInfo] = useState<PlayerInfoState>(null);
   const [stageOpen, setStageOpen] = useState(false);
+  const {
+    allowed: canCleanReplace,
+    busy: cleanReplaceBusy,
+    run: handleCleanReplace,
+  } = useCleanReplaceAction(currentTrack);
   const sheet = usePlayerSheetState(isActive || Boolean(lounge), location.pathname);
   const artTint = useCollectionTint(currentTrack?.artwork);
 
@@ -1711,11 +1853,20 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     meta,
     canAddToLibrary,
     canAddToPlaylist: hasPermission("accessPlaylists"),
+    canCleanReplace,
+    cleanReplaceBusy,
     savingKeys,
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
     onAddToLibrary: () => addTrackToLibrary(meta.savePayload, meta.savePayload.id),
+    onCleanReplace: handleCleanReplace,
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
+    onSaveOffline: (() => {
+      const offline = (globalThis as { AurralOffline?: { save(url: string): void } })
+        .AurralOffline;
+      const source = String(currentTrack?.src ?? "");
+      return offline && source ? () => offline.save(source) : null;
+    })(),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
   });

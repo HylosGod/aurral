@@ -60,7 +60,7 @@ const optimisticState = (existing: MonitoringData | undefined, request: Monitori
 
 const canMonitorArtist = (state: MonitoringData | null, canChange: boolean, canAdd: boolean) => {
   if (!state) return false;
-  return state.added ? canChange : canAdd;
+  return canChange || canAdd;
 };
 
 const inFlightArtistMbids = new Set<string>();
@@ -140,6 +140,7 @@ export function useArtistMonitoring(options: UseArtistMonitoringOptions) {
           state,
           onSelect: choose,
           onEditRules: () => setRulesOpen(true),
+          canChange,
         }).map((item) =>
           item.id === "monitor:rules" ? { ...item, icon: SlidersHorizontal } : item,
         )

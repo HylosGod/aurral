@@ -20,6 +20,7 @@ import {
   readReleaseManifest,
   RELEASE_WAIT_SECONDS,
 } from "../releaseResolver.ts";
+import { automatedReleaseBlockReason } from "../releaseTypeGate.ts";
 import { indexUnmonitoredJobs } from "../unmonitoredJobs.ts";
 import {
   repairOrphanedPlaylistTrackPaths,
@@ -35,6 +36,9 @@ import { WORKER_GROUP } from "../jobs/groups.ts";
 import { withLock } from "../jobs/queue.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
+// Fork wiring point (import): temp-folder space gate.
+import { spaceGateHoldsNewDownloads } from "../../fork/spaceGate/gate.ts";
+const SPACE_GATE_RECHECK_MS = 30_000;
 import {
   getDownloadOwnerStatus,
   isDownloadOwnerProcess,
@@ -550,6 +554,11 @@ export class DownloadWorker {
         this._maybeStopWhenIdle();
         return;
       }
+      // Fork wiring point (docs/FORK.md): temp-folder space gate holds new downloads.
+      if (spaceGateHoldsNewDownloads()) {
+        this._scheduleProcessIn(SPACE_GATE_RECHECK_MS);
+        return;
+      }
       while (this.activeCount < concurrency) {
         if (this.activeCount + countSearchingPipelineJobs() >= concurrency) {
           this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
@@ -710,9 +719,12 @@ export class DownloadWorker {
       throw new Error(getDownloadSourceNotConfiguredMessage());
     }
     if (!this._isJobPipelineActive(job)) return;
-    const { manifest: release, unreachable } = downloadTracker.startsWithQuickSearch(job)
-      ? {}
-      : await readReleaseManifest(job.albumMbid, job.releaseMbid);
+    // Quick-search jobs still need their release classified when they carry
+    // a group, or the release-type gate below would see no manifest at all.
+    const { manifest: release, unreachable } =
+      downloadTracker.startsWithQuickSearch(job) && !job.albumMbid
+        ? {}
+        : await readReleaseManifest(job.albumMbid, job.releaseMbid);
     this._assertJobCanContinue(job, runGeneration);
     if (
       unreachable &&
@@ -724,6 +736,13 @@ export class DownloadWorker {
     }
     if (!unreachable && !metadataUnreachable) this._endReleaseWaits(job);
     if (this.getWorkerSettings().paused) return;
+    const releaseBlock = automatedReleaseBlockReason(job, release);
+    if (releaseBlock) {
+      downloadTracker.setFailed(job.id, releaseBlock);
+      recordTrackJobFailed(job, releaseBlock);
+      await this.checkPlaylistComplete(job.playlistType);
+      return;
+    }
     if (!downloadTracker.enqueueDownloadPipeline(job.id, { release })) {
       throw new Error("Failed to enqueue the download pipeline");
     }
@@ -813,6 +832,12 @@ export class DownloadWorker {
     const { manifest: release } = await readReleaseManifest(current.albumMbid, current.releaseMbid);
     this._assertJobCanContinue(job, runGeneration);
     if (this.getWorkerSettings().paused) return;
+    const releaseBlock = automatedReleaseBlockReason(current, release);
+    if (releaseBlock) {
+      downloadTracker.setFailed(job.id, releaseBlock);
+      recordTrackJobFailed(job, releaseBlock);
+      return;
+    }
     if (downloadTracker.enqueueDownloadPipeline(job.id, { release })) return;
     if (
       downloadTracker.getJob(job.id)?.status !== "pending" ||

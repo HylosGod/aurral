@@ -42,9 +42,9 @@ test("changing the defaults leaves existing users alone", () => {
   const existing = userOps.createUser("existing", "hash");
   assert.ok(existing);
 
-  setDefaults({ accessPlaylists: true, deleteTrack: true });
+  setDefaults({ accessPlaylists: false, deleteTrack: true });
 
   const stored = userOps.getUserById(existing.id);
-  assert.equal(stored?.permissions.accessPlaylists, false);
+  assert.equal(stored?.permissions.accessPlaylists, true);
   assert.equal(stored?.permissions.deleteTrack, false);
 });

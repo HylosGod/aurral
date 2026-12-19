@@ -51,6 +51,12 @@ import {
   updateLibraryFileOperationItem,
 } from "./operationStore.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
+// Fork wiring point (import): see docs/FORK.md.
+import {
+  FORK_CLEANUP_SKIP_REASON,
+  forkCleanupSkipsFile,
+  forkCleanupSkipsTagFill,
+} from "../../fork/outsideIndex/scanHooks.ts";
 
 const TAKEN_NAME_REASON = "Another file already has this name.";
 
@@ -108,6 +114,8 @@ function albumFiles(
     .all(albumId)
     .filter((file) => {
       if (seen.has(file.id) || !isPathInsideRoot(path.resolve(file.path), root)) return false;
+      // Fork wiring point: clean versions held back by fork clean-version stripping are left alone.
+      if (forkCleanupSkipsFile(file.path)) return false;
       if (libraryFolderOwner(file.path, { downloadRoot: root, readOnlyRoots }) !== "aurral")
         return false;
       seen.add(file.id);
@@ -121,6 +129,8 @@ async function planTags(
   artist: LibraryArtistsRow | undefined,
   context: CleanupPlanContext,
 ): Promise<TagPlan> {
+  // Fork wiring point: Beets identified this file (outside index), so its tags are Beets' to manage.
+  if (forkCleanupSkipsTagFill(file.path)) return { reason: FORK_CLEANUP_SKIP_REASON };
   const fill = await planTagFill(
     {
       filePath: file.path,

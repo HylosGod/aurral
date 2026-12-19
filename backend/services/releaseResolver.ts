@@ -184,7 +184,7 @@ export function chooseRequestedRelease(
   {
     requestedRelease = null,
     listedRelease = null,
-    edition = "standard",
+    edition = "expanded",
   }: { requestedRelease?: string | null; listedRelease?: string | null; edition?: string } = {},
 ) {
   const usable = (release: NormalizedRelease | null | undefined) =>
@@ -388,10 +388,12 @@ function fallbackReleaseCandidates(
   libraryJob: boolean,
   hasRequested: boolean,
 ) {
-  const edition = album?.edition === "expanded" ? "expanded" : "standard";
+  const edition = album?.edition === "standard" ? "standard" : "expanded";
   return [
     album && (libraryJob || hasRequested) ? albumEdition(group, album) : null,
-    selectAlbumRelease(group, { edition: libraryJob ? edition : "standard" }),
+    // Auto-select prefers deluxe/expanded when available; an explicit
+    // requested/library-standard edition is honored above.
+    selectAlbumRelease(group, { edition: libraryJob ? edition : "expanded" }),
   ];
 }
 

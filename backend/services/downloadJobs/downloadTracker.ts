@@ -30,6 +30,7 @@ import { logger } from "../logger.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { recordAlbumGrabQueued, recordAlbumTrackState } from "../albumGrabActivity.ts";
+import { releaseBlockForAutomated } from "../releaseTypeGate.ts";
 import { mapRequest, type ReleaseManifest } from "../releaseManifest.ts";
 import { classifyAudioQuality } from "../qualityProfileModel.ts";
 import { lenient } from "../../db/helpers/storedSchemas.ts";
@@ -682,6 +683,8 @@ function rowQualityFields(row: DownloadJobsRow) {
     qualityUpgradeCheckedAt: row.quality_upgrade_checked_at ?? null,
     upgradeForJobId: row.upgrade_for_job_id || null,
     manualReplacementSearch: row.manual_replacement_search === 1,
+    requireExplicit: row.require_explicit === 1,
+    replacementSource: row.replacement_source || null,
     retryCycle: row.status === "pending" && row.retry_cycle === 1,
   };
 }
@@ -737,7 +740,9 @@ type RowOnlyJobKey =
   | "qualityCheckedAt"
   | "qualityUpgradeCheckedAt"
   | "upgradeForJobId"
-  | "manualReplacementSearch";
+  | "manualReplacementSearch"
+  | "requireExplicit"
+  | "replacementSource";
 export type DownloadJob = Omit<RowJob, RowOnlyJobKey | keyof DownloadJobState> &
   Partial<Pick<RowJob, RowOnlyJobKey>> &
   DownloadJobState;
@@ -788,9 +793,11 @@ const insertStmt = db.prepare(`
     cause,
     cause_playlist_id,
     queue_rank,
-    retry_cycle
+    retry_cycle,
+    require_explicit,
+    replacement_source
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0, ?, ?)
 `);
 
 const updateStmt = db.prepare(`
@@ -829,7 +836,9 @@ const updateStmt = db.prepare(`
       cause_playlist_id = ?,
       retry_cycle = CASE WHEN ? = 1 THEN retry_cycle ELSE 0 END,
       queue_rank = CASE WHEN ? = 1 THEN queue_rank ELSE 0 END,
-      active_attempt_id = CASE WHEN ? = 1 THEN NULL ELSE active_attempt_id END
+      active_attempt_id = CASE WHEN ? = 1 THEN NULL ELSE active_attempt_id END,
+      require_explicit = ?,
+      replacement_source = ?
   WHERE id = ?
 `);
 
@@ -974,6 +983,7 @@ function buildPipelinePayload(job: DownloadJob) {
       albumTrackTitles: job.albumTrackTitles,
       artistAliases: job.artistAliases,
       recordingMbidAliases,
+      requireExplicit: job.requireExplicit === true,
     },
     attempt: 0,
     destination: buildTrackDestination(playlistId, artistDir, albumDir, {
@@ -983,7 +993,11 @@ function buildPipelinePayload(job: DownloadJob) {
     upgrade: Boolean(job.upgradeForJobId) && !job.manualReplacementSearch,
     upgradeForJobId: job.upgradeForJobId || null,
     manualReplacementSearch: job.manualReplacementSearch === true,
-    allowedSources: job.upgradeForJobId && !job.manualReplacementSearch ? upgradeSourceIds() : null,
+    allowedSources: job.replacementSource
+      ? [job.replacementSource]
+      : job.upgradeForJobId && !job.manualReplacementSearch
+        ? upgradeSourceIds()
+        : null,
     triedSources: [...job.quickSearchedSources],
     heldForReview: job.heldForReview,
   };
@@ -1606,6 +1620,15 @@ export class DownloadTracker {
       this._noteTrackSearch(job, release);
       return null;
     }
+    const blockReason = releaseBlockForAutomated(
+      job,
+      downloadCause(job)?.kind ?? null,
+      release,
+    );
+    if (blockReason) {
+      this.setFailed(job.id, blockReason);
+      return null;
+    }
     const attempt = { ...payload };
     this._holdForRelease(attempt, members, places, release);
     const refreshed = this.getJobs(members.map((member) => member.id));
@@ -1753,6 +1776,8 @@ export class DownloadTracker {
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
       job.status === "pending" && !job.manualReplacementSearch ? 1 : 0,
+      job.requireExplicit ? 1 : 0,
+      job.replacementSource ?? null,
     ];
   }
 
@@ -1791,6 +1816,8 @@ export class DownloadTracker {
       keepQueueOrder,
       keepQueueOrder,
       job.status === "done" ? 1 : 0,
+      job.requireExplicit ? 1 : 0,
+      job.replacementSource ?? null,
       job.id,
     );
     if (ENDED_STATUSES.has(job.status)) this._dropHeldForReview(job);
@@ -1943,7 +1970,13 @@ export class DownloadTracker {
     })();
   }
 
-  addReplacementSearchJob(sourceJob: DownloadJob | null | undefined) {
+  addReplacementSearchJob(
+    sourceJob: DownloadJob | null | undefined,
+    {
+      requireExplicit = false,
+      source = null,
+    }: { requireExplicit?: boolean; source?: string | null } = {},
+  ) {
     if (!sourceJob?.id || sourceJob.status !== "done") return null;
     if (this.findActiveUpgradeJob(sourceJob)) return null;
     const playlistId = sourceJob.playlistId || sourceJob.playlistType;
@@ -1955,6 +1988,8 @@ export class DownloadTracker {
     if (!job) return null;
     job.upgradeForJobId = sourceJob.id;
     job.manualReplacementSearch = true;
+    job.requireExplicit = requireExplicit;
+    job.replacementSource = source;
     this._update(job);
     return id;
   }

@@ -177,7 +177,8 @@ export const isChartPick = ({ sourceTypes = [] }: Pick<DiscoveryRecommendation, 
   sourceTypes.length > 0 && sourceTypes.every((source) => source === STARTER_SEED_SOURCE);
 
 const SOURCE_BASE_WEIGHTS = {
-  library: 1,
+  // What you listened to outweighs what merely sits in the library.
+  library: 0.6,
   local: 1.25,
   listenbrainz: 1.3,
   koito: 1.3,
@@ -467,7 +468,8 @@ export const buildDiscoverySeedList = ({
 };
 
 const LIKED_SEED_SHARE = 0.2;
-const HISTORY_SEED_SHARE = 0.6;
+// Most seeds come from listening history; the library only fills the rest.
+const HISTORY_SEED_SHARE = 0.8;
 const LIKED_SEED_AFFINITY = 2.4;
 const STARTER_SEED_TARGET = 24;
 

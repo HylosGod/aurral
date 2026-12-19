@@ -60,7 +60,10 @@ import {
   searchTrackPayload,
   type UnifiedFilter,
 } from "./searchPageUtils";
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate, useLocation, useSearchParams } from "react-router";
+import { isIdentifyMatch } from "../utils/api/endpoints/identify.ts";
+import { RecognizedMatchCard } from "../components/RecognizedMatchCard";
+import { isRecord } from "../../../lib/isRecord.ts";
 import { RECOMMENDED_PATH, recommendedListPath } from "../navigation/recommendedPath.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
@@ -1520,8 +1523,15 @@ function SearchResultsMain({
   );
 }
 
+function readRecognizedMatch(state: unknown, query: string) {
+  if (!isRecord(state) || state.query !== query) return null;
+  return isIdentifyMatch(state.recognized) ? state.recognized : null;
+}
+
 function SearchResults() {
   const route = useSearchRouteParams();
+  const location = useLocation();
+  const recognized = readRecognizedMatch(location.state, route.query);
   useDocumentTitle(route.pageTitle);
 
   const view = useSearchViewState(route.trimmedQuery, route.isAlbumSearch);
@@ -1618,6 +1628,8 @@ function SearchResults() {
         onAlbumSortChange={route.updateAlbumSort}
         onAlbumViewModeChange={view.setAlbumViewMode}
       />
+
+      {recognized ? <RecognizedMatchCard match={recognized} /> : null}
 
       <SearchResultsMain
         route={route}
