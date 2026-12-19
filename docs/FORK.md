@@ -435,7 +435,8 @@ grants everything, while the stored flags matter for everyone else.
 
 - **Song recognition:** the microphone button in the server UI's top header.
   It records for at most 30 seconds, checks the audio about every 5 seconds,
-  and stops as soon as a song is recognized.
+  and stops as soon as a song is recognized. The cap is an upper bound, not a
+  target; no countdown is shown.
 - **Voice search (Android app):** the microphone inside the search box. It
   uses Android's speech recognizer, not song recognition.
 - **AcoustID:** Settings > **Metadata providers** > **AcoustID**. The keys
@@ -450,9 +451,10 @@ grants everything, while the stored flags matter for everyone else.
 - **Flow:** the client records with `MediaRecorder` and sends the audio so far
   to `POST /api/identify` every ~6 seconds. The server converts it to WAV with
   ffmpeg, recognizes it, and stops the recording on the first match.
-- **Results:** the server searches the library by title and artist. A match
-  links to its album; an unknown song shows its title/artist/artwork and a
-  search link to find it for download.
+- **Results:** on a match the dialog closes. The server searches the library
+  by title and artist; an owned song starts playing from the library queue,
+  and an unknown song opens search with its title and artist so it can be
+  found for download.
 - **Caveat:** this uses Shazam's private API, so it can break without notice
   and may be subject to Shazam's terms. It is a temporary workaround; the
   official ShazamKit path stays in the Android shell for later.

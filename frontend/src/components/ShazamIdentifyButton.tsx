@@ -1,82 +1,28 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { useAudioQueueActions } from "../contexts/audioQueueContext";
+import { useToast } from "../contexts/ToastContext";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { identifyAudio, type IdentifyMatch } from "../utils/api/endpoints/identify.ts";
 import { DotLoader } from "./DotLoader";
 import { Mic } from "./icons";
 import { ModalBackdrop } from "./ModalBackdrop";
-import RouteLink from "./RouteLink";
 import TooltipButton from "./TooltipButton";
 
 const MAX_SECONDS = 30;
 const FIRST_ATTEMPT_SECONDS = 5;
 const ATTEMPT_EVERY_SECONDS = 5;
 
-type Phase = "idle" | "listening" | "matching" | "done" | "error";
-
-function MatchCard({ match }: { match: IdentifyMatch }) {
-  const library = match.library;
-  const albumHref = library?.albumId
-    ? `/album/${encodeURIComponent(String(library.albumId))}${
-        library.trackId ? `?track=${encodeURIComponent(String(library.trackId))}` : ""
-      }`
-    : null;
-  const searchHref = `/search?q=${encodeURIComponent(
-    [match.title, match.artistName].filter(Boolean).join(" "),
-  )}`;
-  return (
-    <div className="identify-match">
-      {match.artworkUrl ? (
-        <img className="identify-match__art" src={match.artworkUrl} alt="" />
-      ) : null}
-      <div className="identify-match__body">
-        <strong className="identify-match__title">{match.title || "Unknown title"}</strong>
-        <span className="identify-match__meta">
-          {[match.artistName, match.albumTitle].filter(Boolean).join(" · ")}
-        </span>
-        {library ? (
-          <span className="identify-match__footer">
-            <span className="identify-match__badge">In your library</span>
-            {albumHref ? (
-              <RouteLink className="identify-match__link" to={albumHref}>
-                Open the album
-              </RouteLink>
-            ) : null}
-          </span>
-        ) : (
-          <span className="identify-match__footer">
-            <span className="identify-match__badge identify-match__badge--missing">
-              Not in your library
-            </span>
-            <RouteLink className="identify-match__link" to={searchHref}>
-              Find it to download
-            </RouteLink>
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function MatchList({ matches }: { matches: IdentifyMatch[] }) {
-  if (matches.length === 0) {
-    return <p className="artist-modal__subcopy">No match. Try again closer to the music.</p>;
-  }
-  return (
-    <div className="identify-matches">
-      {matches.map((match, index) => (
-        <MatchCard key={`${match.title}-${match.artistName}-${index}`} match={match} />
-      ))}
-    </div>
-  );
-}
+type Phase = "idle" | "listening" | "matching" | "error";
 
 export function ShazamIdentifyButton() {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
-  const [matches, setMatches] = useState<IdentifyMatch[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState(MAX_SECONDS);
   const titleId = useId();
+  const navigate = useNavigate();
+  const { startLibraryQueue } = useAudioQueueActions();
+  const { showInfo } = useToast();
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -105,12 +51,32 @@ export function ShazamIdentifyButton() {
 
   const handleFound = useCallback(
     (found: IdentifyMatch[]) => {
+      const [match] = found;
+      if (!match) return;
       foundRef.current = true;
-      setMatches(found);
-      setPhase("done");
       stopRecording();
+      setOpen(false);
+      setPhase("idle");
+      showInfo(
+        `Identified: ${match.title}${match.artistName ? ` - ${match.artistName}` : ""}`,
+      );
+      const query = [match.title, match.artistName].filter(Boolean).join(" ");
+      const albumHref = match.library?.albumId
+        ? `/album/${encodeURIComponent(String(match.library.albumId))}`
+        : null;
+      if (!match.library) {
+        navigate(`/search?q=${encodeURIComponent(query)}`);
+        return;
+      }
+      void startLibraryQueue({ query }, { label: `Identified: ${match.title}` })
+        .then((started) => {
+          if (!started && albumHref) navigate(albumHref);
+        })
+        .catch(() => {
+          if (albumHref) navigate(albumHref);
+        });
     },
-    [stopRecording],
+    [navigate, showInfo, startLibraryQueue, stopRecording],
   );
 
   const handleFailure = useCallback(
@@ -201,9 +167,7 @@ export function ShazamIdentifyButton() {
     finalQueuedRef.current = false;
     inFlightRef.current = false;
     nextAttemptAtRef.current = FIRST_ATTEMPT_SECONDS;
-    setMatches([]);
     setError(null);
-    setSecondsLeft(MAX_SECONDS);
     setPhase("listening");
 
     if (typeof MediaRecorder === "undefined") {
@@ -241,7 +205,6 @@ export function ShazamIdentifyButton() {
       startedAtRef.current = Date.now();
       timerRef.current = setInterval(() => {
         const elapsed = (Date.now() - startedAtRef.current) / 1000;
-        setSecondsLeft(Math.max(0, Math.ceil(MAX_SECONDS - elapsed)));
         if (elapsed >= MAX_SECONDS) stopRecording();
         else attempt();
       }, 500);
@@ -281,9 +244,6 @@ export function ShazamIdentifyButton() {
     [clearTimer],
   );
 
-  const canStop = phase === "listening";
-  const canRetry = phase === "done" || phase === "error";
-
   return (
     <>
       <TooltipButton
@@ -313,7 +273,7 @@ export function ShazamIdentifyButton() {
                     <DotLoader size="sm" label={null} /> Checking…
                   </>
                 ) : (
-                  <>Listening… {secondsLeft}s left. Hold the device near the music.</>
+                  <>Listening… Hold the device near the music.</>
                 )}
               </p>
             ) : null}
@@ -322,17 +282,16 @@ export function ShazamIdentifyButton() {
                 {error}
               </p>
             ) : null}
-            {phase === "done" ? <MatchList matches={matches} /> : null}
             <div className="artist-modal__actions">
               <button type="button" className="btn btn-secondary" onClick={close}>
                 Close
               </button>
-              {canStop ? (
+              {phase === "listening" ? (
                 <button type="button" className="btn btn-primary" onClick={stopRecording}>
                   Stop and identify
                 </button>
               ) : null}
-              {canRetry ? (
+              {phase === "error" ? (
                 <button type="button" className="btn btn-primary" onClick={() => void start()}>
                   Listen again
                 </button>
