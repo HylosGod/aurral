@@ -16,6 +16,7 @@ import {
 import { withOwnedTracks } from "./queueTracks.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { searchUnifiedCatalog } from "./providers/metadataProvider.ts";
+import { cacheProviderCatalogForQuery } from "../fork/search/liveFallback.ts";
 import { parsePositiveInt } from "./searchService.ts";
 import { withCoverUrls } from "./releaseGroupCoverService.ts";
 import {
@@ -271,7 +272,33 @@ function pickTop(
   return artist?.item ?? album?.item ?? songs[0]?.item ?? null;
 }
 
-async function searchCatalog(text: string, signal: AbortSignal | undefined) {
+type CatalogSearchOutcome = { catalog: Catalog; complete: boolean; available: boolean } | null;
+
+async function searchWithProviderFallback(
+  text: string,
+  signal: AbortSignal | undefined,
+  catalog: Catalog,
+): Promise<CatalogSearchOutcome> {
+  if (catalog.top || catalog.albums.length || catalog.tracks.length) return null;
+  let artistName: string | null = null;
+  try {
+    artistName = await cacheProviderCatalogForQuery(text, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    logger.info("search", "Provider catalog fallback failed", {
+      reason: safeLogDiagnostic(error),
+    });
+  }
+  return artistName
+    ? searchCatalog(artistName, signal, { providerFallback: false })
+    : null;
+}
+
+async function searchCatalog(
+  text: string,
+  signal: AbortSignal | undefined,
+  { providerFallback = true }: { providerFallback?: boolean } = {},
+): Promise<CatalogSearchOutcome> {
   const query = parseSearchQuery(text);
   if (!query) return null;
   let result: CatalogSearchResult | null = null;
@@ -308,6 +335,10 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
     tracks: songs.map(({ item }) => item),
     labels: result.labels.map(toLabel),
   };
+  if (providerFallback) {
+    const retried = await searchWithProviderFallback(text, signal, catalog);
+    if (retried) return retried;
+  }
   return {
     catalog,
     complete: true,

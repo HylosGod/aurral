@@ -116,6 +116,17 @@ and artwork.
 **Soulseek (slskd) is download-only. It is not a metadata source and is never
 used for metadata or fallback.**
 
+### Provider-backed search fallback (built Dec 19, 2026)
+
+When `/api/search/unified` finds no artist, album or track for a query, the
+server asks the enabled artist-search providers for the best matching artist,
+resolves that artist's catalog into fork.db (bounded to 8 seconds), and re-runs
+the search against the cached provider entries. For example,
+"Billy Blue I'll Be Around" lands on Billy Blue and his `Billy Goat` album even
+though Aurral's own catalog has no such track. Ordinary searches never take
+this path, so the extra provider calls only happen when the result would
+otherwise be empty.
+
 ## Artist-search failure modes
 
 1. **Empty catalog**: MusicBrainz has the artist but no albums.
