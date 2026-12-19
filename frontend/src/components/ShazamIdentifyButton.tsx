@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { identifyAudio, type IdentifyMatch } from "../utils/api/endpoints/identify.ts";
@@ -21,7 +20,6 @@ export function ShazamIdentifyButton() {
   const [error, setError] = useState<string | null>(null);
   const titleId = useId();
   const navigate = useNavigate();
-  const { startLibraryQueue } = useAudioQueueActions();
   const { showInfo } = useToast();
 
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -60,23 +58,13 @@ export function ShazamIdentifyButton() {
       showInfo(
         `Identified: ${match.title}${match.artistName ? ` - ${match.artistName}` : ""}`,
       );
+      // Open the normal search results instead of deciding for the person:
+      // they get top results, the album, and the library check, exactly like
+      // a manual search.
       const query = [match.title, match.artistName].filter(Boolean).join(" ");
-      const albumHref = match.library?.albumId
-        ? `/album/${encodeURIComponent(String(match.library.albumId))}`
-        : null;
-      if (!match.library) {
-        navigate(`/search?q=${encodeURIComponent(query)}`);
-        return;
-      }
-      void startLibraryQueue({ query }, { label: `Identified: ${match.title}` })
-        .then((started) => {
-          if (!started && albumHref) navigate(albumHref);
-        })
-        .catch(() => {
-          if (albumHref) navigate(albumHref);
-        });
+      navigate(`/search?q=${encodeURIComponent(query)}`);
     },
-    [navigate, showInfo, startLibraryQueue, stopRecording],
+    [navigate, showInfo, stopRecording],
   );
 
   const handleFailure = useCallback(

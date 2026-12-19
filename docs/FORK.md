@@ -451,10 +451,10 @@ grants everything, while the stored flags matter for everyone else.
 - **Flow:** the client records with `MediaRecorder` and sends the audio so far
   to `POST /api/identify` every ~6 seconds. The server converts it to WAV with
   ffmpeg, recognizes it, and stops the recording on the first match.
-- **Results:** on a match the dialog closes. The server searches the library
-  by title and artist; an owned song starts playing from the library queue,
-  and an unknown song opens search with its title and artist so it can be
-  found for download.
+- **Results:** on a match the dialog closes and the normal search results
+  open with the identified title and artist. That is the same page as a manual
+  search, so it shows the top results, the album, and whether the song is in
+  the library or needs downloading.
 - **Caveat:** this uses Shazam's private API, so it can break without notice
   and may be subject to Shazam's terms. It is a temporary workaround; the
   official ShazamKit path stays in the Android shell for later.
