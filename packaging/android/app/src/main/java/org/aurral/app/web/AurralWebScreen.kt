@@ -7,9 +7,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognizerIntent
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -59,6 +63,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.aurral.app.playback.PlaybackController
 import org.aurral.app.playback.PlaybackService
 import org.json.JSONObject
+import java.util.Locale
 import kotlin.coroutines.resume
 
 /**
@@ -177,10 +182,36 @@ fun AurralWebScreen(
             webView?.loadUrl(serverUrl.trimEnd('/') + openPath)
         }
     }
+    val voiceSearch = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val heard = if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        } else {
+            null
+        }
+        webView?.evaluateJavascript(
+            "window.__aurralVoiceResult && window.__aurralVoiceResult(${JSONObject.quote(heard.orEmpty())})",
+            null,
+        )
+    }
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) webView?.reload()
+        if (granted) {
+            // The original getUserMedia call was denied while the runtime
+            // permission was missing. Retry it instead of reloading the page
+            // and losing the Identify dialog.
+            webView?.postDelayed(
+                {
+                    webView?.evaluateJavascript(
+                        "document.querySelector('.app-header-identify')?.click()",
+                        null,
+                    )
+                },
+                400,
+            )
+        }
     }
     // A biometric unlock hands its token over exactly once - on the next page
     // load or immediately when the page is already showing the sign-in form.
@@ -398,6 +429,45 @@ fun AurralWebScreen(
                         },
                         "AurralOffline",
                     )
+                    // The Web Speech API exists in WebView but never returns
+                    // results, so voice search uses Android's recognizer.
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun start() {
+                                Handler(Looper.getMainLooper()).post {
+                                    val intent =
+                                        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(
+                                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                                            )
+                                            putExtra(
+                                                RecognizerIntent.EXTRA_LANGUAGE,
+                                                Locale.getDefault().toLanguageTag(),
+                                            )
+                                            putExtra(
+                                                RecognizerIntent.EXTRA_PROMPT,
+                                                "Say a song or artist",
+                                            )
+                                        }
+                                    try {
+                                        voiceSearch.launch(intent)
+                                    } catch (error: Exception) {
+                                        Log.w(
+                                            "AurralVoice",
+                                            "Could not start speech recognition: ${error.message}",
+                                        )
+                                        webView?.evaluateJavascript(
+                                            "window.__aurralVoiceError && window.__aurralVoiceError(${JSONObject.quote("Voice search is not available on this device")})",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        "AurralVoice",
+                    )
                     webChromeClient = object : WebChromeClient() {
                         // Page console errors show up in logcat (and DevTools).
                         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -416,6 +486,15 @@ fun AurralWebScreen(
                                     serverOrigin.toString().trimEnd('/')
                             val wantsAudio =
                                 request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                            val audioGranted =
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                            Log.i(
+                                "AurralWeb",
+                                "permission request origin=${request.origin} resources=${request.resources.joinToString()} serverOrigin=$serverOrigin fromServer=$fromServer wantsAudio=$wantsAudio audioGranted=$audioGranted",
+                            )
                             if (!fromServer || !wantsAudio) {
                                 request.deny()
                                 return

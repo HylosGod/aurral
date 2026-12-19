@@ -441,6 +441,13 @@ grants everything, while the stored flags matter for everyone else.
 - **Settings:** Settings > **Metadata providers** > **AcoustID**. Turn the
   provider on and paste the keys there. The same page lists every other
   metadata provider and its priority.
+- **Voice search (Android app):** the microphone inside the search box uses
+  Android's speech recognizer instead of AcoustID. Say a song or artist (for
+  example "Crooked Smile by J Cole"); the transcript is searched in the
+  library and the first matching track starts playing. If nothing matches,
+  the words are put in the search box. It needs Google speech services on the
+  phone, not an AcoustID key. The header microphone is still the fingerprint
+  identify feature.
 
 ### How it runs
 

@@ -32,7 +32,10 @@ web product.
   dark to match the Aurral UI.
 - **Microphone capture for the server's "Identify music" feature**: the
   WebView only grants audio capture to the connected server's origin, and
-  only after Android's runtime permission is granted.
+  only after Android's runtime permission is granted. `MODIFY_AUDIO_SETTINGS`
+  is also required for WebView to select the capture device. The search-box
+  microphone uses the same permission through Android's speech recognizer
+  (`AurralVoice` bridge) for voice search.
 - **Native account-request notifications**: while connected, a periodic
   background check asks the server for pending account requests and posts a
   real Android notification ("User approval: <name>"). Tapping it opens the
@@ -42,7 +45,9 @@ web product.
   the background or the screen off. The media session mirrors the web player
   (title/artist/album/position) into the notification shade and the lock
   screen, and play/pause/next/previous there drive the web player through the
-  `window.__aurralNativePlayer` bridge.
+  `window.__aurralNativePlayer` bridge. The service is a
+  `MediaBrowserServiceCompat`, so Wear OS and Android Auto can discover the
+  session and drive the same controls.
 - **ShazamKit hook (disabled)**: the integration point exists but is off
   until an Apple developer token is available.
 - **Embedded tailnet hook**: the connector interface is ready for Tailscale's

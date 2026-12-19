@@ -40,8 +40,9 @@ import { describeAlbumRequestResult, getAlbumAddAction } from "../utils/albumAdd
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useStaticPlaylists } from "../hooks/useStaticPlaylists";
+import { useVoiceSearch } from "../hooks/useVoiceSearch";
 import { useNavigate, useLocation } from "react-router";
-import { Clock, Search } from "./icons";
+import { Clock, Mic, Search } from "./icons";
 import { DotLoader } from "./DotLoader";
 import AddActionButton from "./AddActionButton";
 import SearchLibraryCheck from "./SearchLibraryCheck";
@@ -305,6 +306,27 @@ function useResetOnRoute(routeKey: string, onReset: () => void) {
   }
 }
 
+function VoiceSearchButton({
+  voice,
+  loading,
+}: {
+  voice: ReturnType<typeof useVoiceSearch>;
+  loading: boolean;
+}) {
+  if (!voice.available || loading) return null;
+  return (
+    <button
+      type="button"
+      className={`global-search__voice${voice.listening ? " is-listening" : ""}`}
+      aria-label={voice.listening ? "Listening for a song" : "Search by voice"}
+      onClick={voice.start}
+      disabled={voice.listening}
+    >
+      <Mic aria-hidden="true" />
+    </button>
+  );
+}
+
 function GlobalSearch() {
   const [searchQuery, setSearchQuery] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -332,6 +354,12 @@ function GlobalSearch() {
   const canAddAlbum = hasPermission("addAlbum");
   const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
   const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
+  const handleVoiceNoMatch = useCallback((text: string) => {
+    setSearchQuery(text);
+    setSuggestionsOpen(true);
+    inputRef.current?.focus();
+  }, []);
+  const voiceSearch = useVoiceSearch(handleVoiceNoMatch);
 
   const trimmedQuery = searchQuery.trim();
   const { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows } =
@@ -722,6 +750,7 @@ function GlobalSearch() {
               <DotLoader size="md" label={null} />
             </div>
           )}
+          <VoiceSearchButton voice={voiceSearch} loading={loadingSuggestions} />
         </div>
       </div>
 
