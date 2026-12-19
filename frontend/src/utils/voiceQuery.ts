@@ -103,6 +103,34 @@ export const primaryArtistName = (value: string) => {
   );
 };
 
+/**
+ * Search queries to try for a recognized track, in order. The lead artist
+ * comes first (a collaboration is still the lead's song), then the full
+ * credit (a band like Earth, Wind & Fire is one artist), then the title.
+ */
+export function searchCandidateQueries({
+  title,
+  artistName,
+  libraryArtistName,
+}: {
+  title: string;
+  artistName: string;
+  libraryArtistName?: string | null;
+}) {
+  const core = coreTrackTitle(title);
+  const fullArtist = String(libraryArtistName || artistName || "").trim();
+  const leadArtist = primaryArtistName(fullArtist);
+  return [
+    ...new Set(
+      [
+        [leadArtist, core].filter(Boolean).join(" "),
+        [fullArtist, core].filter(Boolean).join(" "),
+        core,
+      ].filter(Boolean),
+    ),
+  ];
+}
+
 /** How well a library track answers a spoken query, used to pick a variant. */
 export function scoreVoiceTrack(track: { title: string; artistName: string }, query: string) {
   const wanted = normalizeVoiceText(query);

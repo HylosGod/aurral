@@ -7,6 +7,7 @@ import {
   matchesAlbum,
   primaryArtistName,
   scoreVoiceTrack,
+  searchCandidateQueries,
   voiceQueryVariants,
 } from "../../frontend/src/utils/voiceQuery.ts";
 
@@ -49,6 +50,24 @@ test("provider credits reduce to a searchable title and lead artist", () => {
   assert.equal(primaryArtistName("Bruno Mars"), "Bruno Mars");
   assert.equal(primaryArtistName("Masego & Devin Morrison"), "Masego");
   assert.equal(primaryArtistName("Cordae and Anderson .Paak"), "Cordae");
+});
+
+test("search candidates try the lead artist, then the full credit, then the title", () => {
+  assert.deepEqual(
+    searchCandidateQueries({
+      title: "Yamz",
+      artistName: "Masego & Devin Morrison",
+      libraryArtistName: "Masego & Devin Morrison",
+    }),
+    ["Masego Yamz", "Masego & Devin Morrison Yamz", "Yamz"],
+  );
+  assert.deepEqual(
+    searchCandidateQueries({
+      title: "September",
+      artistName: "Earth, Wind & Fire",
+    }),
+    ["Earth, Wind September", "Earth, Wind & Fire September", "September"],
+  );
 });
 
 test("track scoring prefers an exact title, then an artist, and rejects unrelated rows", () => {

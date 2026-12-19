@@ -2,8 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useToast } from "../contexts/ToastContext";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
+import { queryClient } from "../queryClient.ts";
 import { identifyAudio, type IdentifyMatch } from "../utils/api/endpoints/identify.ts";
-import { coreTrackTitle, primaryArtistName } from "../utils/voiceQuery.ts";
+import { unifiedSearchQuery } from "../utils/api/endpoints/search.ts";
+import {
+  coreTrackTitle,
+  normalizeVoiceText,
+  searchCandidateQueries,
+} from "../utils/voiceQuery.ts";
 import { DotLoader } from "./DotLoader";
 import { Mic } from "./icons";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -14,6 +20,37 @@ const FIRST_ATTEMPT_SECONDS = 5;
 const ATTEMPT_EVERY_SECONDS = 5;
 
 type Phase = "idle" | "listening" | "matching" | "error";
+
+const titleMatches = (candidate: string, title: string) => {
+  const left = normalizeVoiceText(candidate);
+  const right = normalizeVoiceText(title);
+  return Boolean(left && right && (left.includes(right) || right.includes(left)));
+};
+
+/** Pick the first candidate query whose results actually contain the song. */
+async function searchQueryFor(match: IdentifyMatch) {
+  const title = coreTrackTitle(match.title);
+  const candidates = searchCandidateQueries({
+    title: match.title,
+    artistName: match.artistName,
+    libraryArtistName: match.library?.artistName,
+  });
+  for (const query of candidates) {
+    try {
+      const results = await queryClient.fetchQuery(unifiedSearchQuery(query, 5));
+      const top = results.top;
+      const topTitle = top?.type === "track" || top?.type === "album" ? top.title : "";
+      if (
+        titleMatches(topTitle, title) ||
+        results.tracks.some((track) => titleMatches(track.title, title)) ||
+        results.albums.some((album) => titleMatches(album.title, title))
+      ) {
+        return query;
+      }
+    } catch {}
+  }
+  return candidates[0] ?? title;
+}
 
 export function ShazamIdentifyButton() {
   const [open, setOpen] = useState(false);
@@ -61,12 +98,11 @@ export function ShazamIdentifyButton() {
       );
       // Open the normal search results instead of deciding for the person:
       // they get top results, the album, and the library check, exactly like
-      // a manual search. The full multi-artist credit matches nothing, so use
-      // the core title and the lead artist (the library's artist when owned).
-      const title = coreTrackTitle(match.title);
-      const artist = primaryArtistName(match.library?.artistName || match.artistName);
-      const query = [artist, title].filter(Boolean).join(" ");
-      navigate(`/search?q=${encodeURIComponent(query)}`);
+      // a manual search. Try the lead artist first, then the full credit
+      // (bands like Earth, Wind & Fire are one artist), then the title.
+      void searchQueryFor(match)
+        .then((query) => navigate(`/search?q=${encodeURIComponent(query)}`))
+        .catch(() => navigate(`/search?q=${encodeURIComponent(match.title)}`));
     },
     [navigate, showInfo, stopRecording],
   );
