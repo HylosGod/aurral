@@ -104,3 +104,36 @@
 .fork-space-gate.is-blocked {
   color: var(--aurral-warning, var(--aurral-text));
 }
+
+.fork-credit-preview__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fork-credit-preview__row .input {
+  min-width: 16rem;
+}
+
+.fork-credit-preview__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--aurral-radius-xs);
+  background: var(--aurral-surface-raised);
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  font-weight: 600;
+}
+
+.fork-credit-preview__badge.is-group {
+  color: var(--aurral-success);
+}
+
+.fork-credit-preview__badge.is-collaboration {
+  color: var(--aurral-info);
+}
+
+.fork-credit-preview__badge.is-review {
+  color: var(--aurral-warning);
+}

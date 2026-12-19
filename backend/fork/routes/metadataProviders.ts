@@ -11,6 +11,7 @@ import { validate } from "../../middleware/validate.ts";
 import { getForkDb } from "../db/forkDb.ts";
 import { providerSettingsStore } from "../db/providerSettings.ts";
 import type { MetadataProvider, ProviderSettings } from "../metadata/types.ts";
+import { resolveArtistCredit } from "../metadata/artistCreditResolution.ts";
 import { applyBeetsSync, previewBeetsSync, StalePreviewError } from "../outsideIndex/beetsSync.ts";
 import {
   readBeetsSource,
@@ -93,6 +94,10 @@ const providerPatch = v.object({
   credentials: v.optional(v.record(v.string(), v.nullable(v.pipe(v.string(), v.maxLength(4096))))),
 });
 
+const creditPreviewInput = v.object({
+  credit: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
+});
+
 const hour = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(23));
 const pathText = v.pipe(v.string(), v.trim(), v.maxLength(4096));
 const beetsSettingsSchema = v.object({
@@ -145,6 +150,28 @@ export default new Hono<AppEnv>()
   .route("/", accessRequests)
   .get("/metadata-providers", requireAuth, requireAdmin, async (c) =>
     c.json(await listProviders(), 200),
+  )
+  .post(
+    "/artist-credit/preview",
+    requireAuth,
+    requireAdmin,
+    validate("json", creditPreviewInput),
+    async (c) => {
+      const search = async (query: string) => {
+        const outcomes = await forkRegistry().queryAll(
+          "artistSearch",
+          (provider, ctx) =>
+            provider.searchArtists ? provider.searchArtists(query, ctx) : Promise.resolve([]),
+          { timeoutMs: 8000 },
+        );
+        return outcomes.map((outcome) =>
+          outcome.ok
+            ? { providerId: outcome.providerId, names: outcome.value.map((artist) => artist.name) }
+            : { providerId: outcome.providerId, names: [], error: outcome.error },
+        );
+      };
+      return c.json(await resolveArtistCredit(c.req.valid("json").credit, search), 200);
+    },
   )
   .get("/metadata-providers/status", requireAuth, requireAdmin, async (c) => {
     const { providerOutages } = await import("../metadata/providerHealth.ts");

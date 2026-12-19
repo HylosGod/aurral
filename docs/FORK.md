@@ -267,6 +267,24 @@ Added Dec 9, 2026. Driven by the MusicBrainz no-match diagnosis of Clean up Libr
 - **What's listed there:** every metadata client (MusicBrainz, Discogs, Deezer, Spotify, AcoustID, cover art, lyrics, Last.fm, extra token-based providers) plus outside indexes like the Beets library sync. Each one is enabled or disabled, ordered by priority, and configured (tokens, test button) from this page, the same way the Download clients list works.
 - **Outside index switch:** the "Outside indexes" connection toggle lives on this page, off by default; the Beets plugin flips it on once installed.
 
+### Artist credit preview (built Dec 19, 2026)
+
+Settings > **Metadata providers** > **Artist credit preview** checks a combined
+credit against every enabled provider that supports artist search - not just
+MusicBrainz. It reports one of three answers:
+
+- **One group artist** - the full credit is a known artist on two or more
+  providers (or one provider while the parts are not all known). Example:
+  Earth, Wind & Fire. It stays a single entity.
+- **Collaboration** - the full credit is unknown but every part is known.
+  Example: Kanye West & Jay-Z, or Masego & Devin Morrison. The first artist is
+  the owner and every part is listed as a catalog the release belongs to.
+- **Needs review** - the providers disagree; nothing is changed.
+
+This is a preview only: it does not rewrite the library yet. It exists so a
+future migration can be approved before touching artist identity, album
+ownership, or Subsonic IDs.
+
 ### Cascading metadata providers (no-match fallback)
 
 - **What it solves:** tracks with no MusicBrainz match (about 1,694 in the user's library) get looked up in other providers instead of staying unmatched.

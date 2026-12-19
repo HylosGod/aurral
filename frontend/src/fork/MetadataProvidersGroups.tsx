@@ -18,6 +18,7 @@ import {
   SettingsNote,
   SettingsRow,
 } from "../pages/Settings/SettingsLayout";
+import { ArtistCreditPreview } from "./ArtistCreditPreview.tsx";
 import { BeetsJobsPanel } from "./BeetsJobsPanel.tsx";
 import { readBeetsSettings, type BeetsSettings, type ConnectorMode } from "./beetsSettings.ts";
 import { CleanVersionPanel } from "./CleanVersionPanel.tsx";
@@ -420,6 +421,7 @@ export function ForkMetadataProviders() {
       >
         <ProviderOrderList providers={providers.data.providers} />
       </SettingsGroup>
+      <ArtistCreditPreview />
       <SettingsGroup
         title="Beets connection"
         note="Bring your own Beets. Discovery runs only read-only `beet version` and `beet config`; library reads use `beet ls`/`beet export` or open library.db read-only."
