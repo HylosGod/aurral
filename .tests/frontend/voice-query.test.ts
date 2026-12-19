@@ -34,6 +34,10 @@ test("empty speech produces no queries", () => {
   assert.deepEqual(voiceQueryVariants("   "), []);
 });
 
+test("spoken numbers are also tried as digits, before dropping 'by'", () => {
+  assert.deepEqual(voiceQueryVariants("one on a one"), ["one on a one", "1 on a 1"]);
+});
+
 test("an album match needs the exact title and, when named, the artist", () => {
   const flowerBoy = albumQueryParts("Flower Boy by Tyler the Creator");
   assert.deepEqual(flowerBoy, { title: "Flower Boy", artist: "Tyler the Creator" });

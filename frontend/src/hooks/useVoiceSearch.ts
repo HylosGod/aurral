@@ -113,9 +113,9 @@ export function useVoiceSearch(onNoMatch: (text: string) => void) {
         const playable = (await albumTracks(albumId))
           .map((track) => toPlayableAlbumTrack(track, album, albumId))
           .filter((track) => track !== null);
-        // A single or two-track release is more likely a song match; let the
-        // track queue handle those.
-        if (playable.length < 3) continue;
+        // An exact album title wins even for a single: its one track is the
+        // song the person named, and it is still played in album order.
+        if (playable.length === 0) continue;
         // An explicitly named album plays from track one in order, even if
         // shuffle was left on from a previous queue.
         setShuffleEnabled(false);

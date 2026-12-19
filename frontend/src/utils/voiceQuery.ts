@@ -8,12 +8,59 @@ const LEADING_COMMAND =
 
 const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
 
+const NUMBER_WORDS: Record<string, string> = {
+  zero: "0",
+  one: "1",
+  two: "2",
+  three: "3",
+  four: "4",
+  five: "5",
+  six: "6",
+  seven: "7",
+  eight: "8",
+  nine: "9",
+  ten: "10",
+  eleven: "11",
+  twelve: "12",
+  thirteen: "13",
+  fourteen: "14",
+  fifteen: "15",
+  sixteen: "16",
+  seventeen: "17",
+  eighteen: "18",
+  nineteen: "19",
+  twenty: "20",
+  thirty: "30",
+  forty: "40",
+  fifty: "50",
+  sixty: "60",
+  seventy: "70",
+  eighty: "80",
+  ninety: "90",
+};
+
+/** Albums are often titled with digits ("1 on a 1") while people say words. */
+export const digitizeNumberWords = (value: string) =>
+  value.replace(
+    /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/gi,
+    (word) => NUMBER_WORDS[word.toLowerCase()] ?? word,
+  );
+
 export function voiceQueryVariants(raw: string) {
   const spoken = collapse(String(raw));
   if (!spoken) return [];
   const withoutCommand = collapse(spoken.replace(LEADING_COMMAND, ""));
   const withoutBy = collapse(withoutCommand.replace(/\s+by\s+/i, " "));
-  return [...new Set([spoken, withoutCommand, withoutBy])].filter(Boolean);
+  return [
+    ...new Set([
+      spoken,
+      digitizeNumberWords(spoken),
+      withoutCommand,
+      digitizeNumberWords(withoutCommand),
+      withoutBy,
+      digitizeNumberWords(withoutBy),
+    ]),
+  ].filter(Boolean);
 }
 
 export const normalizeVoiceText = (value: string) =>
