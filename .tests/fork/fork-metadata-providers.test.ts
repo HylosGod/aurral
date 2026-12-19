@@ -24,6 +24,7 @@ import { createDiscogsProvider } from "../../backend/fork/metadata/providers/dis
 import { createLastfmProvider, pickGenres } from "../../backend/fork/metadata/providers/lastfm.ts";
 import { createLyricsProvider } from "../../backend/fork/metadata/providers/lyrics.ts";
 import { createSpotifyProvider } from "../../backend/fork/metadata/providers/spotify.ts";
+import { createYoutubeMusicProvider } from "../../backend/fork/metadata/providers/youtubeMusic.ts";
 import { MUSICBRAINZ_PROVIDER_ID } from "../../backend/fork/metadata/providers/musicbrainz.ts";
 import { ProviderRegistry } from "../../backend/fork/metadata/registry.ts";
 import { FORK_TEST_CASES } from "../../backend/fork/metadata/testCases.ts";
@@ -303,6 +304,39 @@ test("AcoustID: fingerprint via an injected fpcalc, POST lookup, score threshold
     }),
     ["apiKey"],
   );
+});
+
+test("YouTube Music maps song and artist search hits to metadata candidates", async () => {
+  const youtube = createYoutubeMusicProvider({
+    songSearch: {
+      search: async () => [
+        {
+          id: "video000001",
+          title: "Worst",
+          artists: ["SAHXL"],
+          album: "worst - Single",
+          durationSec: 181,
+          cover: "https://cover/400x400",
+        },
+      ],
+    },
+    artistSearch: {
+      search: async () => [{ id: "UC4I8aMvF6G_x6n-1ZWnlq1Q", name: "Sahxl", image: "https://img" }],
+    },
+  });
+
+  const [track] = (await youtube.lookupTrack?.("SAHXL", "worst", ctx())) ?? [];
+  assert.equal(track?.title, "Worst");
+  assert.equal(track?.artistName, "SAHXL");
+  assert.equal(track?.albumTitle, "worst - Single");
+  assert.equal(track?.durationMs, 181_000);
+  assert.equal(track?.sources[0]?.providerId, "youtubeMusic");
+  assert.match(String(track?.sources[0]?.url), /music\.youtube\.com\/watch\?v=video000001/);
+
+  const [artist] = (await youtube.searchArtists?.("Sahxl", ctx())) ?? [];
+  assert.equal(artist?.name, "Sahxl");
+  assert.equal(artist?.imageUrl, "https://img");
+  assert.equal(artist?.sources[0]?.providerId, "youtubeMusic");
 });
 
 test("Beets reader keeps flexible attributes and album-level fields", () => {

@@ -31,6 +31,12 @@ export type YoutubeSongResult = {
   cover: string | null;
 };
 
+export type YoutubeArtistResult = {
+  id: string;
+  name: string;
+  image: string | null;
+};
+
 export type ArtistMusicVideo = {
   videoId: string;
   embedUrl: string;
@@ -208,6 +214,24 @@ export const youtubeSongSearch = {
           album: row.album?.name ?? null,
           durationSec: row.duration?.seconds ?? null,
           cover: cover ? cover.url.replace(/=w\d+-h\d+/u, "=w1200-h1200") : null,
+        },
+      ];
+    });
+  },
+};
+
+export const youtubeArtistSearch = {
+  async search(query: string): Promise<YoutubeArtistResult[]> {
+    const { youtube } = await getSession();
+    const results = await youtube.music.search(query, { type: "artist" });
+    return (results.artists?.contents ?? []).flatMap((row) => {
+      if (row.item_type !== "artist" || !row.id || !row.name) return [];
+      const [cover] = row.thumbnails;
+      return [
+        {
+          id: row.id,
+          name: row.name,
+          image: cover ? cover.url.replace(/=w\d+-h\d+/u, "=w540-h540") : null,
         },
       ];
     });

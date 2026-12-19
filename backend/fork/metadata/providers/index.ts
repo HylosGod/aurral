@@ -13,6 +13,7 @@ import { lastfmProvider } from "./lastfm.ts";
 import { lyricsProvider } from "./lyrics.ts";
 import { musicbrainzProvider } from "./musicbrainz.ts";
 import { spotifyProvider } from "./spotify.ts";
+import { youtubeMusicProvider } from "./youtubeMusic.ts";
 
 export const CORE_PROVIDERS: readonly MetadataProvider[] = [
   musicbrainzProvider,
@@ -23,4 +24,5 @@ export const CORE_PROVIDERS: readonly MetadataProvider[] = [
   coverartProvider,
   lyricsProvider,
   lastfmProvider,
+  youtubeMusicProvider,
 ];
