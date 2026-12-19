@@ -202,6 +202,12 @@ const hasAurralTrackFile = (track: LibraryTrack) =>
 const hasDeletableTrackFile = (track: LibraryTrack) =>
   track.files.some((file) => file.available && file.source !== "readonly");
 
+const artistIsMonitored = (artist: LibraryArtist) =>
+  Boolean(
+    artist.managed &&
+    ("monitored" in artist ? artist.monitored === true : artist.metadata?.monitored === true),
+  );
+
 const firstAvailableAurralFile = (track: LibraryTrack) =>
   track.files.find((file) => file.source === "aurral" && file.available) || null;
 
@@ -1200,22 +1206,15 @@ export function useLibraryActions({
     return albumMonitoring.getMenuItem(album);
   };
   const artistMonitoringMenuItem = (artist: LibraryArtist): LibraryMenuItem | null => {
-    if (
-      isPreviewLibrary ||
-      !canChangeMonitoring ||
-      !artist.mbid ||
-      isFriendOnlySources(artist.sources)
-    ) {
-      return null;
-    }
-    const savedMonitored = Boolean(
-      artist.managed &&
-      ("monitored" in artist ? artist.monitored === true : artist.metadata?.monitored === true),
-    );
+    if (isPreviewLibrary || !artist.mbid || isFriendOnlySources(artist.sources)) return null;
+    const savedMonitored = artistIsMonitored(artist);
     const monitored =
       pendingArtistMonitoring && String(pendingArtistMonitoring.id) === String(artist.id)
         ? pendingArtistMonitoring.monitored
         : savedMonitored;
+    // addArtist may put an unmonitored artist on the monitor list; stopping
+    // or otherwise changing monitoring needs changeMonitoring.
+    if (!canChangeMonitoring && (monitored || !canEditArtistMbid)) return null;
     return {
       id: "monitoring",
       label: monitored ? "Stop monitoring artist" : "Monitor artist",

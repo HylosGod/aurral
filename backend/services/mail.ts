@@ -137,8 +137,7 @@ export function saveSmtpSettings(
   if (patch.fromAddress !== undefined) {
     const cleaned = cleanEmail(patch.fromAddress);
     if (!cleaned.ok) return { error: `Sender address: ${cleaned.error}` };
-    if (!cleaned.value) return { error: "A sender address is required" };
-    next.fromAddress = cleaned.value;
+    next.fromAddress = cleaned.value ?? "";
   }
   if ("password" in patch && patch.password !== undefined) {
     next.password = String(patch.password ?? "");
@@ -146,7 +145,7 @@ export function saveSmtpSettings(
 
   if (next.enabled) {
     if (!next.host) return { error: "Enter the mail server address (for example smtp.gmail.com)" };
-    if (!next.fromAddress) return { error: "Enter the sender address emails should come from" };
+    if (!next.fromAddress) return { error: "A sender address is required" };
     if (next.username && !next.password) {
       return { error: "Enter the password for the mail server account" };
     }

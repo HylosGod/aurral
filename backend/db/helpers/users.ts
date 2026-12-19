@@ -82,7 +82,7 @@ const getUserAuthByApiKeyHashStmt = db.prepare<[string], UserAuthRow>(
 const deleteUserStmt = db.prepare("DELETE FROM users WHERE id = ?");
 
 const DEFAULT_PERMISSIONS = {
-  accessPlaylists: false,
+  accessPlaylists: true,
   addArtist: true,
   addAlbum: true,
   changeMonitoring: false,
@@ -93,11 +93,15 @@ const DEFAULT_PERMISSIONS = {
 
 export type Permission = keyof typeof DEFAULT_PERMISSIONS | "accessSettings";
 
-function newUserPermissions() {
+function configuredDefaultPermissions() {
   const configured = dbOps.getSettings().security.defaultPermissions ?? {};
   return Object.fromEntries(
     Object.entries(DEFAULT_PERMISSIONS).map(([key, value]) => [key, configured[key] ?? value]),
   );
+}
+
+function newUserPermissions() {
+  return configuredDefaultPermissions();
 }
 
 function encryptSubsonicPassword(password: string | null | undefined) {
@@ -136,7 +140,7 @@ function toUserAuth(row: UserAuthRow | undefined) {
 
 export const userOps = {
   getDefaultPermissions() {
-    return { ...DEFAULT_PERMISSIONS };
+    return configuredDefaultPermissions();
   },
   getUserByUsername(username: string) {
     const row = getUserByUsernameStmt.get(String(username).trim().toLowerCase());

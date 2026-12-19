@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { libraryManager } from "../../../services/libraryManager.ts";
+import { hasPermission } from "../../../services/auth.ts";
 import { cacheFor, noCache } from "../../../middleware/cacheHeaders.ts";
 import { requireAuth, requirePermission } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
@@ -103,6 +104,18 @@ export default new Hono<AppEnv>()
         }
         const isForkArtist = mbid.startsWith("fork-artist-");
         if (!isForkArtist && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+        if (!hasPermission(user, "changeMonitoring") && monitoring != null) {
+          const canAddToMonitoring =
+            monitoring.monitored === true &&
+            monitoring.useDefault !== false &&
+            monitoring.rules == null;
+          if (!canAddToMonitoring) {
+            return c.json(
+              { error: "Forbidden", message: "Permission required: changeMonitoring" },
+              403,
+            );
+          }
+        }
 
         const existingArtist = isForkArtist ? null : libraryManager.getArtist(mbid);
         if (!isForkArtist && existingArtist?.id) {
@@ -148,15 +161,38 @@ export default new Hono<AppEnv>()
   .put(
     "/artists/:mbid",
     requireAuth,
-    requirePermission("changeMonitoring"),
     validate("json", updateInput),
     async (c) => {
       try {
         const mbid = c.req.param("mbid");
         if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
+        const input = c.req.valid("json");
+        const user = c.var.user;
+        if (!hasPermission(user, "changeMonitoring")) {
+          // Adding an artist to the monitor list with the normal rules is an
+          // addArtist action. Changing existing monitoring, custom rules and
+          // stopping monitoring stay behind changeMonitoring.
+          const request = input.monitoring;
+          const current = libraryManager.getArtistMonitoring(mbid);
+          const canAddToMonitoring =
+            hasPermission(user, "addArtist") &&
+            request != null &&
+            request.monitored === true &&
+            request.useDefault !== false &&
+            request.rules == null &&
+            current.monitored !== true &&
+            current.useDefault !== false &&
+            current.rules == null;
+          if (!canAddToMonitoring) {
+            return c.json(
+              { error: "Forbidden", message: "Permission required: changeMonitoring" },
+              403,
+            );
+          }
+        }
         const artist = await libraryManager.setArtistMonitoring(mbid, {
-          ...c.req.valid("json"),
-          user: c.var.user,
+          ...input,
+          user,
         });
         if (isFailure(artist)) {
           return c.json(

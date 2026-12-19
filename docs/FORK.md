@@ -33,7 +33,9 @@ read what runs before they run it. That applies to the server and to the APK.
   password to the address on file and forces the person to choose a new
   password at their next sign-in. The same addresses receive maintenance
   notices an admin deliberately sends. Needs an SMTP server configured under
-  Settings > Notifications > Email.
+  Settings > Notifications > Email. Email can stay off: saving other settings
+  (including default permissions) never requires a sender address, and one is
+  only required when email is turned on.
 - **Listen and identify**: a short clip from the microphone is fingerprinted
   (AcoustID) and matched against your library.
 - **Bring-your-own Beets**: live Beets worker, outside index, ID correction,
@@ -389,6 +391,26 @@ stripping. Tests: `.tests/fork/`.
 3. Per-track provider cascade for unmatched tracks (registry + `lookupTrack` exist; the cascade runner and review list are not built), which would also fill `fork_tracks` explicit flags for clean detection.
 4. Use version type in download/release selection; per-artist/genre version type UI.
 5. Run the path fix on a copy of the live database first, then live, when the user says so.
+
+## User permissions for the library and monitoring (built Dec 18, 2026)
+
+Settings > Users > **Default permissions** decides what a new account can do,
+including SSO, proxy and approved-request sign-ins; existing users keep their
+own permissions. The built-in defaults let a regular user browse the library,
+use playlists, and add artists and albums, while deleting and monitoring
+changes stay with admins.
+
+- **Add artist** also puts an artist on the monitor list with the normal
+  rules, and can turn monitoring on for an artist that is not monitored and
+  has no custom rules.
+- **Change or stop artist monitoring** is the admin-level switch for stopping
+  monitoring, retuning it, editing monitoring rules, removing exclusions and
+  changing album or track monitoring. Without it the monitoring menu only
+  offers adding an unmonitored artist.
+
+Admins always have every permission. An admin can grant any of these to a
+regular user, but the shipped defaults keep destructive and monitoring-change
+abilities off.
 
 ## Tailnet access and account requests for the Android app (built Dec 18, 2026)
 
