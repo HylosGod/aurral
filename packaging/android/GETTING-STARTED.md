@@ -221,7 +221,7 @@ instead (Part 5b).
 
 ## Part 5 - Put the app on the phone
 
-Easiest: copy `aurral-0.1.0-debug.apk` to the phone (USB, cloud drive,
+Easiest: copy `aurral-0.3.0-debug.apk` to the phone (USB, cloud drive,
 email), tap it, and allow "install unknown apps" when Android asks.
 
 Prefer your computer and a USB cable? Install `adb` first and run one command:
@@ -230,7 +230,7 @@ Prefer your computer and a USB cable? Install `adb` first and run one command:
 # Debian/Ubuntu:  sudo apt install -y android-tools-adb
 # Fedora:         sudo dnf install -y android-tools
 # macOS:          brew install --cask android-platform-tools
-adb install -r aurral-0.1.0-debug.apk    # phone connected, USB debugging allowed
+adb install -r aurral-0.3.0-debug.apk    # phone connected, USB debugging allowed
 ```
 
 Then open the app and fill in the first screen:
@@ -266,12 +266,37 @@ Tap **Connect**.
 ## Part 6 - Make an account and sign in
 
 - On the sign-in page tap **Need an account? Request one**, choose a
-  username and password, and send it.
+  username and password, type your **email**, and send it. The email is only
+  used to email a temporary password if you forget yours, and for occasional
+  server maintenance notices.
 - Approve it from Settings > Users on the server (or it may be created
   instantly if auto-approve is on and you came in through the tailnet).
 - Sign in with that username and password.
 
 **Done means:** you see Discover with your library.
+
+### Forgot your password?
+
+1. Ask an admin to open Settings > Users on the server, press your name,
+   then **Reset password** under **Forgot password?**. (The admin may need to
+   sign in again to confirm it is them.)
+2. The card shows a **temporary password** and whether it was emailed to
+   your address. If email is set up on the server and your address is on
+   file, check your inbox. Otherwise the admin reads or sends you the
+   temporary password from that card.
+3. On the sign-in page (or in the app), sign in with the temporary password.
+   **Done means:** **Choose a new password** appears instead of your music.
+4. Type the temporary password, then your own new password twice (at least
+   8 characters), and press **Save new password**. **Done means:** Discover
+   opens already signed in. The temporary password stops working.
+5. If you use fingerprint unlock in the app, it now signs in with your new
+   password automatically - nothing else to do.
+
+The server's own owner (admin) needs email set up once before reset emails
+can go out: Settings > Notifications > Email in the web interface. Fill in
+the mail server details and use **Send test email**; see
+https://github.com/HylosGod/aurral/blob/fork/core-providers/docs/FORK.md
+("Password recovery and maintenance email") for every field explained.
 
 ---
 
@@ -283,6 +308,9 @@ Tap **Connect**.
 | Embedded tailnet | Reaches your server from anywhere without the Tailscale app (needs an auth key once) | No (app-side) |
 | Request tailnet access | Asks an admin to let the phone in; the key is made automatically | **Yes** |
 | Account requests | "Request one" on the sign-in page | **Yes** |
+| Password recovery | Admin resets a password; a temporary one is emailed and a new password is required at next sign-in | **Yes** (email sending needs SMTP set up) |
+| Maintenance notices | Emails everyone who has an address on file | **Yes** (needs SMTP set up) |
+| Forced password change | "Choose a new password" screen; fingerprint unlock updates to the new password | **Yes** |
 | Auto-approve from tailnet | Skips the second approval for devices already on the tailnet | **Yes** |
 | Identify music | Listens through the microphone and names the song (AcoustID key needed) | **Yes** |
 | Background playback | Keeps playing with the app closed / screen off | No |
@@ -310,6 +338,15 @@ supported.
   Use the manual key (Part 5b).
 - **Forgot the admin password:** on the server run
   `pnpm --filter aurral-backend run auth:reset-admin-password`.
+- **Forgot a user's password:** the admin signs in and uses Settings > Users
+  > (person) > **Forgot password?** > **Reset password**. The temporary
+  password is shown on the card and emailed when email is set up; the person
+  must pick a new password when they sign in.
+- **Reset email does not arrive:** on the server open Settings >
+  Notifications > Email, check the server address, port, TLS setting,
+  username/password and From address, then use **Send test email**. The error
+  under the button is the mail server's reply. Even when email fails, the
+  temporary password on the reset card still works.
 - **Changed your mind about a server address:** press Back at the app's main
   screen > Server settings.
 

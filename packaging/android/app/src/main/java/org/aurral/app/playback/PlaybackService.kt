@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -111,7 +112,7 @@ class PlaybackService : Service() {
                     return START_NOT_STICKY
                 }
                 updateSession(lastState)
-                startForeground(NOTIFICATION_ID, buildNotification(lastState))
+                if (!showInForeground()) return START_NOT_STICKY
                 if (lastState.playing) {
                     wakeLock?.acquire(10 * 60 * 1000L)
                 } else {
@@ -188,11 +189,24 @@ class PlaybackService : Service() {
             if (artworkSourceUrl == wanted && scaled != null) {
                 artwork = scaled
                 updateSession(lastState)
-                startForeground(NOTIFICATION_ID, buildNotification(lastState))
+                showInForeground()
             }
         }
         return null
     }
+
+    private fun showInForeground(): Boolean =
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(lastState))
+            true
+        } catch (e: IllegalStateException) {
+            // Android 12+ refuses to promote a service started from the
+            // background. The WebView keeps playing; drop the mirror
+            // instead of crashing.
+            Log.w("AurralPlayback", "Could not enter foreground: ${e.message}")
+            stopSelf()
+            false
+        }
 
     private fun buildNotification(state: State): Notification {
         val open = PendingIntent.getActivity(
@@ -304,13 +318,15 @@ class PlaybackService : Service() {
                 putExtra(EXTRA_POSITION, state.positionMs)
                 putExtra(EXTRA_DURATION, state.durationMs)
             }
-            if (state.title.isBlank()) {
-                intent.action = ACTION_STOP
+            if (state.title.isBlank()) intent.action = ACTION_STOP
+            // Updates never promote the service themselves: a plain
+            // startService reaches a running foreground service and cannot
+            // trip Android 12+'s background foreground-service restriction.
+            try {
                 context.startService(intent)
-                return
+            } catch (e: IllegalStateException) {
+                Log.w("AurralPlayback", "Could not update playback service: ${e.message}")
             }
-            if (state.playing) context.startForegroundService(intent)
-            else context.startService(intent)
         }
     }
 }

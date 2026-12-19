@@ -63,27 +63,71 @@ web product.
  ApprovalCheckWorker (WorkManager)  -> native notification -> deep link
 ```
 
-The app holds no music, no metadata and no accounts. All state lives on the
-server; the app remembers one string (the server URL) in
-`SharedPreferences("aurral")`.
+The app holds no music or metadata of its own; the library and accounts live
+on the server. The server URL and app settings live in
+`SharedPreferences("aurral")`. Saved session tokens and - only while the
+fingerprint toggle is on - the one saved username/password used by
+fingerprint unlock are encrypted at rest with Android Keystore-backed
+`EncryptedSharedPreferences` (`SecureStore`, file `aurral-secure`). Turning
+fingerprint off deletes the saved login immediately, and every successful
+sign-in replaces the saved login completely.
 
 ### Authentication
 
 Sign-in happens on the server's own login page inside the WebView. The server
 sets its session cookie, which the WebView stores and sends on every request -
-the same session a desktop browser would have. The app never sees or stores
-the password. The background notification check reuses that cookie
-(`CookieManager.getCookie(serverUrl)`), so it only works while an admin is
-signed in on the device; a non-admin session gets HTTP 403 and no
-notification.
+the same session a desktop browser would have. The page's own stored session
+is reused on launch, so normal launches go straight into the library with no
+prompt and closing/reopening the app does not sign out. The background
+notification check reuses that cookie (`CookieManager.getCookie(serverUrl)`),
+so it only works while an admin is signed in on the device; a non-admin
+session gets HTTP 403 and no notification.
+
+Fingerprint unlock is optional and can be turned off in the app menu. When
+the server shows its sign-in form, the app offers **Unlock with fingerprint**:
+after Android's biometric prompt succeeds, the app fills the saved username
+and password into the server's own form and submits it, so the biometric is
+the login's initiator on every attempt (it does not reuse a live session).
+The saved login is written only after a successful sign-in; a failed attempt
+leaves the previous saved login untouched. Devices without biometrics simply
+do not show the option.
+
+### Forced password change (fork server)
+
+An admin password reset sets `must_change_password` on the account; sign-in
+responses and `/api/auth/me` then include `mustChangePassword: true`. The
+fork's web app gates the whole UI behind its full-screen **Choose a new
+password** page (`ChangePassword.tsx`), which posts the temporary password
+and the chosen new one to `/api/users/me/password`. That route keeps the
+current session when it clears a forced change and ends the account's other
+sessions; a normal voluntary password change still ends all sessions.
+
+The Android shell handles this without a native screen of its own. The poll
+in `AurralWebScreen.kt` checks for the forced-change inputs
+(`#temp-password`, `#new-password`, `#confirm-password`) and the page title.
+While they are present it keeps, in memory only, the new password once both
+fields are at least 8 characters and match; it never saves the temporary
+password. Only when the page has moved on while a session token is still
+present (the server accepted the change) does it call
+`onPasswordChanged(newPassword)`. `AurralApp.kt` then replaces the password
+in the existing saved fingerprint login, keeping the same username, so
+fingerprint unlock never replays the temporary password. If the token
+clears (sign-in did not finish), the pending value is dropped. This is inert
+on stock servers, which never set the flag or show the page.
 
 ### Account requests (server + app)
 
 The server exposes `POST /api/auth/register-request` (public): a visitor
-submits a username, password and optional note. The password is hashed on
-arrival; an admin later approves or denies it under Settings > Users, which
-creates the account with default permissions. The app just renders those
-pages; it adds no logic of its own.
+submits a username, password, email address and optional note. On the fork
+the email field is required (stored lowercase) and is used only to mail a
+temporary password after an admin reset and for occasional server maintenance
+notices; it is not shown publicly. The password is hashed on arrival; an
+admin later approves or denies the request under Settings > Users, which
+creates the account with default permissions (and copies the email onto the
+user). On a fork server with tailnet auto-approve on, a request from a
+tailnet address creates the account immediately. The app just renders those
+pages; it adds no logic of its own. A stock server's form has no email field
+and its automatic behavior is otherwise unchanged.
 
 ### Notifications
 

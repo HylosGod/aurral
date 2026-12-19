@@ -119,6 +119,8 @@ fun AurralWebScreen(
     /** A saved login to fill into the sign-in form (JSON username/password). */
     injectLogin: String? = null,
     onLoginInjected: () -> Unit = {},
+    /** After a forced password change (temporary -> own password) succeeded. */
+    onPasswordChanged: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -262,6 +264,8 @@ fun AurralWebScreen(
         PlaybackController.attach(view)
         var lastToken = ""
         var lastTypedLogin: Pair<String, String>? = null
+        var pendingNewPassword: String? = null
+        var onChangePage = false
         try {
             while (true) {
                 val raw = suspendCancellableCoroutine<String?> { continuation ->
@@ -274,12 +278,16 @@ fun AurralWebScreen(
                 val pageRaw = suspendCancellableCoroutine<String?> { continuation ->
                     view.evaluateJavascript(
                         "(function(){var t=localStorage.getItem('auth_token')||sessionStorage.getItem('auth_token')||'';" +
+                            // The forced-change page: temporary password, new password, confirm.
+                            "var tp=document.getElementById('temp-password'),np=document.getElementById('new-password'),cp=document.getElementById('confirm-password');" +
+                            "var changing=!!(tp&&np&&cp),next='';" +
+                            "if(changing){var nv=np.value||'',cv=cp.value||'';if(nv.length>=8&&nv===cv)next=nv;}" +
                             "var form=[].slice.call(document.querySelectorAll('form')).filter(function(f){return f.querySelector('input[type=password]') && !/Request account/i.test(f.textContent||'');})[0];" +
                             "var u='',p='';" +
-                            "if(form){var inputs=[].slice.call(form.querySelectorAll('input'));" +
+                            "if(form&&!changing){var inputs=[].slice.call(form.querySelectorAll('input'));" +
                             "var user=inputs.filter(function(i){return /user|email/i.test(i.name+i.placeholder+i.autocomplete);})[0]||inputs[0];" +
                             "var pass=form.querySelector('input[type=password]');u=user?user.value:'';p=pass?pass.value:'';}" +
-                            "return {token:t,title:document.title,username:u,password:p};})()",
+                            "return {token:t,title:document.title,username:u,password:p,changing:changing,newPassword:next};})()",
                     ) { value -> continuation.resume(value) }
                 }
                 val page = runCatching { JSONObject(pageRaw ?: "{}") }.getOrNull()
@@ -291,6 +299,21 @@ fun AurralWebScreen(
                 if (typedUser.isNotBlank() && typedPass.isNotBlank()) {
                     lastTypedLogin = typedUser to typedPass
                 }
+                // A forced password change (admin reset): remember the new
+                // password in memory, and only once the page has moved on
+                // while still signed in (the server accepted it) swap it in
+                // for the saved login - so a fingerprint never replays the
+                // temporary password.
+                val changing = page?.optBoolean("changing") == true
+                onChangePage = changing
+                val nextPassword = page?.optString("newPassword").orEmpty()
+                if (changing) {
+                    if (nextPassword.isNotBlank()) pendingNewPassword = nextPassword
+                } else if (token.isNotBlank() && pendingNewPassword != null) {
+                    onPasswordChanged(pendingNewPassword!!)
+                    pendingNewPassword = null
+                }
+                if (token.isBlank()) pendingNewPassword = null
                 if (token.isNotBlank() && token != lastToken) {
                     lastToken = token
                     onTokenSeen(token)
@@ -324,7 +347,7 @@ fun AurralWebScreen(
                 }
                 // Read the sign-in form often enough to catch the credentials
                 // before they are submitted and the page changes.
-                delay(if (onSignInPage) 500 else 2000)
+                delay(if (onSignInPage) 250 else if (onChangePage) 500 else 2000)
             }
         } finally {
             PlaybackController.detach(view)

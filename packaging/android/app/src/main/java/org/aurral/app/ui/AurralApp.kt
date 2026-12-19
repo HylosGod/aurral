@@ -255,6 +255,15 @@ fun AurralApp(requestedPath: String? = null) {
                     secureStore.rememberLogin(user, pass)
                     Log.i("AurralUnlock", "login saved for " + user)
                 },
+                onPasswordChanged = { newPassword ->
+                    // The forced-change page replaced the temporary password:
+                    // keep the same username, save the one they chose now.
+                    val saved = secureStore.readLogin()
+                    if (saved != null) {
+                        secureStore.rememberLogin(saved.username, newPassword)
+                        Log.i("AurralUnlock", "saved login updated after password change")
+                    }
+                },
                 injectLogin = injectLogin,
                 onLoginInjected = { injectLogin = null },
                 onChangeServer = { editingServer = true },
