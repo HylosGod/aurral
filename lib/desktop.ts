@@ -157,6 +157,8 @@ export type DesktopInvoke = {
   "signIn:finish": (authorizeUrl: string) => SignInCallback;
   "signIn:cancel": () => void;
   "folder:choose": () => string | null;
+  /** Loopback http origin that hosts the YouTube player wrapper for the app:// renderer. */
+  "youtube:embed-origin": () => Promise<string>;
 };
 
 export type DesktopSend = {
@@ -174,7 +176,7 @@ export type AurralDesktop = {
   invoke: <K extends keyof DesktopInvoke>(
     channel: K,
     ...args: Parameters<DesktopInvoke[K]>
-  ) => Promise<ReturnType<DesktopInvoke[K]>>;
+  ) => Promise<Awaited<ReturnType<DesktopInvoke[K]>>>;
   send: <K extends keyof DesktopSend>(channel: K, ...args: Parameters<DesktopSend[K]>) => void;
   on: <K extends keyof DesktopEvents>(
     channel: K,

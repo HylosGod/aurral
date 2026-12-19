@@ -4,6 +4,7 @@ import TooltipButton from "../../../components/TooltipButton";
 import { useShelfScroll } from "../hooks/useShelfScroll.ts";
 import { getArtistVideos } from "../../../utils/api/endpoints/artists.ts";
 import { DotLoader } from "../../../components/DotLoader";
+import { useYoutubeEmbedSrc } from "../../../utils/youtubeEmbed.ts";
 
 interface ArtistVideo {
   videoId: string;
@@ -57,6 +58,57 @@ function useArtistVideosLoader({ mbid, artistName, channelId }: ArtistDetailsVid
   return { videos, loading, failed, setAttempt, playingId, setPlayingId };
 }
 
+function ArtistVideoFrame({
+  video,
+  artistName,
+  playing,
+  src,
+  onPlay,
+}: {
+  video: ArtistVideo;
+  artistName: string;
+  playing: boolean;
+  src: string | null;
+  onPlay: () => void;
+}) {
+  if (playing) {
+    if (!src) {
+      return (
+        <div className="artist-loading" role="status" aria-label="Loading video">
+          <DotLoader size="xl" label={null} />
+        </div>
+      );
+    }
+    return (
+      <iframe
+        src={src}
+        title={`${artistName} - ${video.trackTitle}`}
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allowFullScreen
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="artist-video__poster"
+      onClick={onPlay}
+      aria-label={`Play ${video.trackTitle} video`}
+    >
+      <img
+        src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
+        alt=""
+        loading="lazy"
+        decoding="async"
+      />
+      <span className="artist-video__play" aria-hidden="true">
+        <Play />
+      </span>
+    </button>
+  );
+}
+
 export function ArtistDetailsVideos({ mbid, artistName, channelId }: ArtistDetailsVideosProps) {
   const headingId = useId();
   const { videos, loading, failed, setAttempt, playingId, setPlayingId } = useArtistVideosLoader({
@@ -65,6 +117,8 @@ export function ArtistDetailsVideos({ mbid, artistName, channelId }: ArtistDetai
     channelId,
   });
   const shelf = useShelfScroll(videos.length);
+  const playingVideo = videos.find((video) => video.videoId === playingId);
+  const playingSrc = useYoutubeEmbedSrc(playingVideo?.embedUrl ?? "");
 
   if (!loading && !failed && videos.length === 0) return null;
 
@@ -108,32 +162,13 @@ export function ArtistDetailsVideos({ mbid, artistName, channelId }: ArtistDetai
               {videos.map((video) => (
                 <div className="artist-video" key={video.videoId}>
                   <div className="artist-video__frame">
-                    {playingId === video.videoId ? (
-                      <iframe
-                        src={`${video.embedUrl}?rel=0&autoplay=1`}
-                        title={`${artistName} - ${video.trackTitle}`}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        referrerPolicy="strict-origin-when-cross-origin"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="artist-video__poster"
-                        onClick={() => setPlayingId(video.videoId)}
-                        aria-label={`Play ${video.trackTitle} video`}
-                      >
-                        <img
-                          src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                        />
-                        <span className="artist-video__play" aria-hidden="true">
-                          <Play />
-                        </span>
-                      </button>
-                    )}
+                    <ArtistVideoFrame
+                      video={video}
+                      artistName={artistName}
+                      playing={playingId === video.videoId}
+                      src={playingId === video.videoId ? playingSrc : null}
+                      onPlay={() => setPlayingId(video.videoId)}
+                    />
                   </div>
                   <p className="artist-video__title">{video.trackTitle}</p>
                 </div>

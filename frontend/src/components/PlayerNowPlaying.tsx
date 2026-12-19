@@ -24,6 +24,7 @@ import { resolveArtistPath } from "../navigation/resolveLinks";
 import { useArtistVideos } from "../pages/ArtistDetails/artistVideosSetting";
 import { buildArtistTags, getCoverImage } from "../pages/ArtistDetails/utils";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { useYoutubeEmbedSrc } from "../utils/youtubeEmbed.ts";
 import type { PlayerPanelView } from "./PlayerRailShell";
 
 const LYRICS_PREVIEW_COUNT = 3;
@@ -350,6 +351,7 @@ function RelatedVideosCard({
 
   const videos = videosQuery.data?.videos ?? [];
   const featured = videos.find((video) => video.videoId === selectedId) ?? videos[0];
+  const featuredSrc = useYoutubeEmbedSrc(featured?.embedUrl ?? "");
   if (!featured) return null;
 
   const others = videos.filter((video) => video.videoId !== featured.videoId);
@@ -367,9 +369,9 @@ function RelatedVideosCard({
       </div>
       <div className="player-now__video-featured">
         <div className="player-now__video-frame">
-          {playingId === featured.videoId ? (
+          {playingId === featured.videoId && featuredSrc ? (
             <iframe
-              src={`${featured.embedUrl}?rel=0&autoplay=1`}
+              src={featuredSrc}
               title={`${artistName} - ${featured.trackTitle}`}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
               referrerPolicy="strict-origin-when-cross-origin"
