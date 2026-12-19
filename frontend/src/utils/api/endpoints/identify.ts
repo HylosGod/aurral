@@ -28,7 +28,7 @@ const isLibraryMatch = (value: unknown): value is IdentifyLibraryMatch =>
     nullableString(value[key]),
   );
 
-const isIdentifyMatch = (value: unknown): value is IdentifyMatch =>
+export const isIdentifyMatch = (value: unknown): value is IdentifyMatch =>
   isRecord(value) &&
   typeof value.score === "number" &&
   typeof value.title === "string" &&

@@ -127,9 +127,13 @@ export function ShazamIdentifyButton() {
       // they get top results, the album, and the library check, exactly like
       // a manual search. Try the lead artist first, then the full credit
       // (bands like Earth, Wind & Fire are one artist), then the title.
+      const openResults = (query: string) =>
+        navigate(`/search?q=${encodeURIComponent(query)}`, {
+          state: { recognized: match, query },
+        });
       void searchQueryFor(match)
-        .then((query) => navigate(`/search?q=${encodeURIComponent(query)}`))
-        .catch(() => navigate(`/search?q=${encodeURIComponent(match.title)}`));
+        .then(openResults)
+        .catch(() => openResults(match.title));
     },
     [navigate, showInfo, stopRecording],
   );

@@ -472,7 +472,9 @@ grants everything, while the stored flags matter for everyone else.
 - **Results:** on a match the dialog closes and the normal search results
   open with the identified title and artist. That is the same page as a manual
   search, so it shows the top results, the album, and whether the song is in
-  the library or needs downloading.
+  the library or needs downloading. The exact match is also carried into a
+  **Recognized** card above the results, so the song is visible even when no
+  provider knows it.
 - **Caveat:** this uses Shazam's private API, so it can break without notice
   and may be subject to Shazam's terms. It is a temporary workaround; the
   official ShazamKit path stays in the Android shell for later.
