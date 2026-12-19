@@ -98,7 +98,7 @@ export const primaryArtistName = (value: string) => {
   const base = commaParts.length > 2 ? (commaParts[0] ?? "") : text;
   return (
     base
-      .split(/\s*(?:&|\bfeat\.?\b|\bfeaturing\b|\bwith\b)\s*/i)[0]
+      .split(/\s*(?:&|\band\b|\bfeat\.?\b|\bfeaturing\b|\bwith\b)\s*/i)[0]
       ?.trim() ?? ""
   );
 };

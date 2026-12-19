@@ -47,6 +47,8 @@ test("provider credits reduce to a searchable title and lead artist", () => {
   assert.equal(primaryArtistName("Clipse, Tyler, The Creator, Pusha T & Malice"), "Clipse");
   assert.equal(primaryArtistName("Tyler, The Creator"), "Tyler, The Creator");
   assert.equal(primaryArtistName("Bruno Mars"), "Bruno Mars");
+  assert.equal(primaryArtistName("Masego & Devin Morrison"), "Masego");
+  assert.equal(primaryArtistName("Cordae and Anderson .Paak"), "Cordae");
 });
 
 test("track scoring prefers an exact title, then an artist, and rejects unrelated rows", () => {

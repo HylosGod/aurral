@@ -64,7 +64,7 @@ export function ShazamIdentifyButton() {
       // a manual search. The full multi-artist credit matches nothing, so use
       // the core title and the lead artist (the library's artist when owned).
       const title = coreTrackTitle(match.title);
-      const artist = match.library?.artistName?.trim() || primaryArtistName(match.artistName);
+      const artist = primaryArtistName(match.library?.artistName || match.artistName);
       const query = [artist, title].filter(Boolean).join(" ");
       navigate(`/search?q=${encodeURIComponent(query)}`);
     },
