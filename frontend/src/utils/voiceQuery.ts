@@ -80,6 +80,29 @@ export function albumQueryParts(raw: string) {
   return { title: title.trim(), artist: artist.trim() };
 }
 
+/** Drop "(feat. ...)" / "[remix]" decorations from a provider's track title. */
+export const coreTrackTitle = (value: string) =>
+  String(value)
+    .replace(/\s*[[(][^)\]]*[)\]]/g, " ")
+    .replace(/\b(?:feat|featuring|ft)\.?\s+.*$/i, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * The lead artist of a provider's credit list. A single comma is usually part
+ * of the name ("Tyler, The Creator"); two or more separate a list of artists.
+ */
+export const primaryArtistName = (value: string) => {
+  const text = String(value).trim();
+  const commaParts = text.split(",");
+  const base = commaParts.length > 2 ? (commaParts[0] ?? "") : text;
+  return (
+    base
+      .split(/\s*(?:&|\bfeat\.?\b|\bfeaturing\b|\bwith\b)\s*/i)[0]
+      ?.trim() ?? ""
+  );
+};
+
 /** How well a library track answers a spoken query, used to pick a variant. */
 export function scoreVoiceTrack(track: { title: string; artistName: string }, query: string) {
   const wanted = normalizeVoiceText(query);

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 
 import {
   albumQueryParts,
+  coreTrackTitle,
   matchesAlbum,
+  primaryArtistName,
   scoreVoiceTrack,
   voiceQueryVariants,
 } from "../../frontend/src/utils/voiceQuery.ts";
@@ -37,6 +39,14 @@ test("empty speech produces no queries", () => {
 
 test("spoken numbers are also tried as digits, before dropping 'by'", () => {
   assert.deepEqual(voiceQueryVariants("one on a one"), ["one on a one", "1 on a 1"]);
+});
+
+test("provider credits reduce to a searchable title and lead artist", () => {
+  assert.equal(coreTrackTitle("P.O.V."), "P.O.V.");
+  assert.equal(coreTrackTitle("21 Questions (feat. Nate Dogg) [feat. Nate Dogg]"), "21 Questions");
+  assert.equal(primaryArtistName("Clipse, Tyler, The Creator, Pusha T & Malice"), "Clipse");
+  assert.equal(primaryArtistName("Tyler, The Creator"), "Tyler, The Creator");
+  assert.equal(primaryArtistName("Bruno Mars"), "Bruno Mars");
 });
 
 test("track scoring prefers an exact title, then an artist, and rejects unrelated rows", () => {

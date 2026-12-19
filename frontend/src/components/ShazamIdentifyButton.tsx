@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useToast } from "../contexts/ToastContext";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { identifyAudio, type IdentifyMatch } from "../utils/api/endpoints/identify.ts";
+import { coreTrackTitle, primaryArtistName } from "../utils/voiceQuery.ts";
 import { DotLoader } from "./DotLoader";
 import { Mic } from "./icons";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -60,8 +61,11 @@ export function ShazamIdentifyButton() {
       );
       // Open the normal search results instead of deciding for the person:
       // they get top results, the album, and the library check, exactly like
-      // a manual search.
-      const query = [match.title, match.artistName].filter(Boolean).join(" ");
+      // a manual search. The full multi-artist credit matches nothing, so use
+      // the core title and the lead artist (the library's artist when owned).
+      const title = coreTrackTitle(match.title);
+      const artist = match.library?.artistName?.trim() || primaryArtistName(match.artistName);
+      const query = [artist, title].filter(Boolean).join(" ");
       navigate(`/search?q=${encodeURIComponent(query)}`);
     },
     [navigate, showInfo, stopRecording],
