@@ -69,6 +69,7 @@ import {
   albumCardMeta,
   favoriteId,
   firstAvailableFile,
+  releaseTypeOf,
 } from "../utils/libraryPageData.ts";
 import { containedSingleAlbumIds } from "../utils/containedSingles.ts";
 import { describeAlbumStatus, shouldPollAlbumStatuses } from "../utils/albumStatus.ts";
@@ -1682,6 +1683,10 @@ function useLibraryCollections({
     () =>
       library.albums.filter((album) => {
         if (containedSingles.has(String(album.id))) return false;
+        // The Albums tab is for releases, not standalone single tracks.
+        // EPs, mixtapes and albums stay; singles are still on artist pages
+        // and in search.
+        if (releaseTypeOf(album) === "Single") return false;
         const artist = getArtistForAlbum(album);
         return (
           hasGenre(selectedGenre, artist, album) &&
