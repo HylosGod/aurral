@@ -350,6 +350,30 @@ export const waitForWebSocketClientId = (timeoutMs = 3000): Promise<string | nul
   });
 };
 
+// A Wi-Fi <-> cellular switch usually keeps "a" network, so the browser's
+// online event alone is not enough. The Android shell dispatches
+// aurral:networkchange; both paths retry immediately instead of waiting for
+// the exponential backoff or the 30-second heartbeat.
+const handleNetworkChange = () => {
+  reconnectAttempts = 0;
+  if (!socket || socket.readyState !== OPEN) {
+    connectSocket();
+    return;
+  }
+  sendHeartbeat(socket);
+};
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("online", handleNetworkChange);
+  window.addEventListener("aurral:networkchange", handleNetworkChange);
+  window.addEventListener("offline", () => notifyConnectionState(false));
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") handleNetworkChange();
+  });
+}
+
 export const sendWebSocketMessage = (payload: PlayerConnectClientMessage): boolean => {
   if (socket?.readyState !== OPEN) return false;
   const serialized = JSON.stringify(payload);

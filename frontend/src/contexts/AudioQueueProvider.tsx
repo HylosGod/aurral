@@ -632,6 +632,34 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     loadTrackRef.current = loadTrack;
   });
 
+  // A Wi-Fi/cellular switch rebinds the tailnet sockets and can abort the
+  // current stream. Retry the same track at its saved position shortly after
+  // the network event instead of waiting for the person to press play.
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const retry = () => {
+      const current = stateRef.current;
+      const track = trackAt(current, current.currentIndex);
+      if (!track) return;
+      const snapshot = engine.getSnapshot();
+      if (snapshot.isPlaying) return;
+      if (!snapshot.isStarting && !current.error) return;
+      loadTrackRef.current(current, current.currentIndex, { autoplay: true });
+      engine.play();
+    };
+    const onChange = () => {
+      for (const timer of timers.splice(0)) clearTimeout(timer);
+      for (const delay of [2000, 8000]) timers.push(setTimeout(retry, delay));
+    };
+    window.addEventListener("online", onChange);
+    window.addEventListener("aurral:networkchange", onChange);
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      window.removeEventListener("online", onChange);
+      window.removeEventListener("aurral:networkchange", onChange);
+    };
+  }, [engine]);
+
   useEffect(() => {
     if (state.currentIndex < 0) {
       loadedSignatureRef.current = null;

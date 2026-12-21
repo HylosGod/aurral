@@ -6,6 +6,8 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -138,6 +140,27 @@ fun AurralWebScreen(
     var retries by remember { mutableIntStateOf(0) }
     val failures = remember { mutableListOf<Long>() }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
+    // Tell the web player when the phone moves between Wi-Fi and cellular.
+    // tsnet rebinds its sockets on its own, but the page otherwise only finds
+    // out when a request or the WebSocket times out.
+    DisposableEffect(context, webView) {
+        val view = webView
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private fun notifyChanged() {
+                view?.post {
+                    view.evaluateJavascript(
+                        "window.dispatchEvent(new Event('aurral:networkchange'))",
+                        null,
+                    )
+                }
+            }
+            override fun onAvailable(network: Network) = notifyChanged()
+            override fun onLost(network: Network) = notifyChanged()
+        }
+        manager?.registerDefaultNetworkCallback(callback)
+        onDispose { manager?.unregisterNetworkCallback(callback) }
+    }
     // Played audio is kept on disk and served locally afterwards.
     val mediaCache = remember(context) { MediaCache(context) }
     val offlineSettings = remember(context) { OfflineSettings(context) }
