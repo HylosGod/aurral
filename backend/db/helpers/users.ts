@@ -16,6 +16,8 @@ interface UserUpdate {
   status?: string;
   roleSource?: string;
   hasLocalPassword?: boolean;
+  email?: string | null;
+  mustChangePassword?: boolean;
 }
 
 type UsersListRow = Pick<
@@ -28,29 +30,39 @@ type UsersListRow = Pick<
   | "is_protected"
   | "role_source"
   | "has_local_password"
+  | "email"
+  | "must_change_password"
 >;
 
 type UserAuthRow = Pick<
   UsersRow,
-  "id" | "username" | "role" | "permissions" | "status" | "is_protected" | "role_source"
+  | "id"
+  | "username"
+  | "role"
+  | "permissions"
+  | "status"
+  | "is_protected"
+  | "role_source"
+  | "email"
+  | "must_change_password"
 >;
 
 const getUserByUsernameStmt = db.prepare<[string], UsersRow>(
   "SELECT * FROM users WHERE username = ?",
 );
 const getAllUsersStmt = db.prepare<[], UsersListRow>(
-  "SELECT id, username, role, permissions, status, is_protected, role_source, has_local_password FROM users ORDER BY username",
+  "SELECT id, username, role, permissions, status, is_protected, role_source, has_local_password, email, must_change_password FROM users ORDER BY username",
 );
 const getUserByIdStmt = db.prepare<[number], UsersRow>("SELECT * FROM users WHERE id = ?");
 const getUserAuthByIdStmt = db.prepare<[number], UserAuthRow>(
-  "SELECT id, username, role, permissions, status, is_protected, role_source FROM users WHERE id = ?",
+  "SELECT id, username, role, permissions, status, is_protected, role_source, email, must_change_password FROM users WHERE id = ?",
 );
 const countUsersStmt = db.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM users");
 const insertUserStmt = db.prepare(
-  "INSERT INTO users (username, password_hash, subsonic_password, role, permissions, has_local_password, is_protected) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "INSERT INTO users (username, password_hash, subsonic_password, role, permissions, has_local_password, is_protected, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 );
 const updateUserStmt = db.prepare(
-  "UPDATE users SET username = ?, password_hash = ?, subsonic_password = ?, role = ?, permissions = ?, status = ?, role_source = ?, has_local_password = ? WHERE id = ?",
+  "UPDATE users SET username = ?, password_hash = ?, subsonic_password = ?, role = ?, permissions = ?, status = ?, role_source = ?, has_local_password = ?, email = ?, must_change_password = ? WHERE id = ?",
 );
 const getSubsonicPasswordByIdStmt = db.prepare<[number], Pick<UsersRow, "subsonic_password">>(
   "SELECT subsonic_password FROM users WHERE id = ?",
@@ -65,12 +77,12 @@ const updateApiKeyStmt = db.prepare<[string, string, number]>(
   "UPDATE users SET api_key = ?, api_key_hash = ? WHERE id = ?",
 );
 const getUserAuthByApiKeyHashStmt = db.prepare<[string], UserAuthRow>(
-  "SELECT id, username, role, permissions, status, is_protected, role_source FROM users WHERE api_key_hash = ?",
+  "SELECT id, username, role, permissions, status, is_protected, role_source, email, must_change_password FROM users WHERE api_key_hash = ?",
 );
 const deleteUserStmt = db.prepare("DELETE FROM users WHERE id = ?");
 
 const DEFAULT_PERMISSIONS = {
-  accessPlaylists: false,
+  accessPlaylists: true,
   addArtist: true,
   addAlbum: true,
   changeMonitoring: false,
@@ -81,11 +93,15 @@ const DEFAULT_PERMISSIONS = {
 
 export type Permission = keyof typeof DEFAULT_PERMISSIONS | "accessSettings";
 
-function newUserPermissions() {
+function configuredDefaultPermissions() {
   const configured = dbOps.getSettings().security.defaultPermissions ?? {};
   return Object.fromEntries(
     Object.entries(DEFAULT_PERMISSIONS).map(([key, value]) => [key, configured[key] ?? value]),
   );
+}
+
+function newUserPermissions() {
+  return configuredDefaultPermissions();
 }
 
 function encryptSubsonicPassword(password: string | null | undefined) {
@@ -117,12 +133,14 @@ function toUserAuth(row: UserAuthRow | undefined) {
     status: row.status || "active",
     isProtected: !!row.is_protected,
     roleSource: row.role_source || "local",
+    email: row.email || null,
+    mustChangePassword: !!row.must_change_password,
   };
 }
 
 export const userOps = {
   getDefaultPermissions() {
-    return { ...DEFAULT_PERMISSIONS };
+    return configuredDefaultPermissions();
   },
   getUserByUsername(username: string) {
     const row = getUserByUsernameStmt.get(String(username).trim().toLowerCase());
@@ -137,6 +155,8 @@ export const userOps = {
       isProtected: !!row.is_protected,
       roleSource: row.role_source || "local",
       hasLocalPassword: !!row.has_local_password,
+      email: row.email || null,
+      mustChangePassword: !!row.must_change_password,
     };
   },
   getUserById(id: number | string | null | undefined) {
@@ -152,6 +172,8 @@ export const userOps = {
       isProtected: !!row.is_protected,
       roleSource: row.role_source || "local",
       hasLocalPassword: !!row.has_local_password,
+      email: row.email || null,
+      mustChangePassword: !!row.must_change_password,
     };
   },
   getUserAuthById(id: number | string) {
@@ -200,6 +222,8 @@ export const userOps = {
       isProtected: !!r.is_protected,
       roleSource: r.role_source || "local",
       hasLocalPassword: !!r.has_local_password,
+      email: r.email || null,
+      mustChangePassword: !!r.must_change_password,
     }));
   },
   createUser(
@@ -210,6 +234,7 @@ export const userOps = {
     hasLocalPassword = true,
     isProtected = false,
     subsonicPassword: string | null = null,
+    email: string | null = null,
   ) {
     const un = String(username).trim();
     if (!un) return null;
@@ -223,6 +248,7 @@ export const userOps = {
         dbHelpers.stringifyJSON(perms),
         hasLocalPassword ? 1 : 0,
         isProtected ? 1 : 0,
+        email ? String(email).trim().toLowerCase() : null,
       );
       return {
         id: Number(result.lastInsertRowid),
@@ -233,6 +259,8 @@ export const userOps = {
         isProtected: !!isProtected,
         roleSource: "local",
         hasLocalPassword: !!hasLocalPassword,
+        email: email ? String(email).trim().toLowerCase() : null,
+        mustChangePassword: false,
       };
     } catch (e) {
       return null;
@@ -261,6 +289,13 @@ export const userOps = {
     const status = data.status ?? existing.status;
     const roleSource = data.roleSource ?? existing.roleSource;
     const hasLocalPassword = data.hasLocalPassword ?? existing.hasLocalPassword;
+    const email =
+      data.email !== undefined
+        ? data.email
+          ? String(data.email).trim().toLowerCase()
+          : null
+        : existing.email;
+    const mustChangePassword = data.mustChangePassword ?? existing.mustChangePassword;
     try {
       updateUserStmt.run(
         username.toLowerCase(),
@@ -271,6 +306,8 @@ export const userOps = {
         status,
         roleSource,
         hasLocalPassword ? 1 : 0,
+        email,
+        mustChangePassword ? 1 : 0,
         parseInt(String(id), 10),
       );
       return {
@@ -282,6 +319,8 @@ export const userOps = {
         isProtected: existing.isProtected,
         roleSource,
         hasLocalPassword,
+        email,
+        mustChangePassword,
       };
     } catch (e) {
       return null;

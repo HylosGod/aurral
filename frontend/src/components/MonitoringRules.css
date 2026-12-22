@@ -85,7 +85,7 @@
   display: flex;
   flex-direction: column;
   max-width: 36rem;
-  max-height: calc(100dvh - 2rem);
+  max-height: calc(calc(var(--app-vh, 1vh) * 100) - 2rem);
   padding: 0;
 }
 
@@ -208,7 +208,7 @@
   }
 
   .monitoring-rules-dialog.artist-modal {
-    max-height: calc(100dvh - 1rem);
+    max-height: calc(calc(var(--app-vh, 1vh) * 100) - 1rem);
   }
 
   .monitoring-rules-dialog__body,

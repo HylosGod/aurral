@@ -33,6 +33,7 @@ import {
 } from "../downloadJobs/fileReuse.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { resolveAurralOwnedTrackJob } from "../libraryTrackResearchService.ts";
+import { cleanReplaceLibraryTrack } from "../libraryCleanReplacementService.ts";
 import { isAurralOwnedPath } from "../qualityProfile.ts";
 import { playlistManager } from "./playlistManager.ts";
 import { isAnyDownloadSourceConfigured } from "../downloadSourceService.ts";
@@ -1058,6 +1059,8 @@ const lockedPlaylistOperationHandlers = {
     researchLibraryAlbum(payload.albumId),
   "library-track-research": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
     researchLibraryTrack(payload),
+  "library-track-clean-replace": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    cleanReplaceLibraryTrack({ trackId: payload.trackId, albumId: payload.albumId }),
   "research-missing": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
     downloadWorker.researchMissingTracks(unknownList(payload.playlistIds).map(String)),
   "static-playlist-delete": (payload: v.InferOutput<typeof playlistOperationSchema>) =>

@@ -54,11 +54,14 @@ const coverFetch = apiFetchWithin(4000);
 
 export const getReleaseGroupTracks = (
   mbid: string,
-  { release, signal }: { release?: string; signal?: AbortSignal } = {},
+  { release, refresh, signal }: { release?: string; refresh?: boolean; signal?: AbortSignal } = {},
 ) =>
   parseResponse(
     artistsClient["release-group"][":mbid"].tracks.$get(
-      { param: { mbid: encodeURIComponent(mbid) }, query: { release: release || undefined } },
+      {
+        param: { mbid: encodeURIComponent(mbid) },
+        query: { release: release || undefined, refresh: refresh ? "true" : undefined },
+      },
       { init: { signal } },
     ),
   );
@@ -68,10 +71,16 @@ export type AlbumEditions = InferResponseType<
   200
 >;
 
-export const getReleaseGroupEditions = (mbid: string, { signal }: { signal?: AbortSignal } = {}) =>
+export const getReleaseGroupEditions = (
+  mbid: string,
+  { refresh, signal }: { refresh?: boolean; signal?: AbortSignal } = {},
+) =>
   parseResponse(
     artistsClient["release-group"][":mbid"].editions.$get(
-      { param: { mbid: encodeURIComponent(mbid) } },
+      {
+        param: { mbid: encodeURIComponent(mbid) },
+        query: { refresh: refresh ? "true" : undefined },
+      },
       { init: { signal } },
     ),
   );

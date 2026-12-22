@@ -18,6 +18,7 @@ export {
   followLibraryFileIdentity,
   getUnresolvedLibraryArtists,
   hasLibraryArtistByKey,
+  libraryArtistMbidsByNames,
   linkLibraryAlbumTrack,
   rekeyLibraryAlbum,
   rekeyLibraryTrack,

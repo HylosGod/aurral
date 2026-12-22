@@ -12,6 +12,7 @@ import { useStartRadio } from "../hooks/useQueueTrackActions";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction";
 import { useTrackLyrics } from "./PlayerLyrics";
 import { radioSeedFor, type QueueEntry } from "../utils/audioQueue";
+import { artistCreditParts } from "../utils/artistCreditParts.ts";
 import { artistsClient } from "../utils/api/clients/artists";
 import {
   extractYoutubeChannelId,
@@ -23,6 +24,7 @@ import { resolveArtistPath } from "../navigation/resolveLinks";
 import { useArtistVideos } from "../pages/ArtistDetails/artistVideosSetting";
 import { buildArtistTags, getCoverImage } from "../pages/ArtistDetails/utils";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { useYoutubeEmbedSrc } from "../utils/youtubeEmbed.ts";
 import type { PlayerPanelView } from "./PlayerRailShell";
 
 const LYRICS_PREVIEW_COUNT = 3;
@@ -65,8 +67,37 @@ function NowPlayingArtwork({ src }: { src?: string | null }) {
   );
 }
 
-function TrackArtistLabel({ label, path }: { label: string; path: string }) {
+function TrackArtistLabel({
+  label,
+  path,
+  artistMbids,
+}: {
+  label: string;
+  path: string;
+  artistMbids?: string[];
+}) {
+  const parts = artistCreditParts(label, artistMbids?.length ?? 0);
   if (!label) return null;
+  if (parts.length > 1) {
+    const pathFor = (index: number) => {
+      const mbid = String(artistMbids?.[index] ?? "").trim();
+      if (mbid) return `/artist/${encodeURIComponent(mbid)}`;
+      if (index === 0 && path) return path;
+      return `/search?q=${encodeURIComponent(parts[index] ?? "")}`;
+    };
+    return (
+      <>
+        {parts.map((part, index) => (
+          <span key={`${part}-${index}`}>
+            {index > 0 ? ", " : null}
+            <Link to={pathFor(index)} className="player-now__track-artist">
+              {part}
+            </Link>
+          </span>
+        ))}
+      </>
+    );
+  }
   if (path) {
     return (
       <Link to={path} className="player-now__track-artist">
@@ -103,7 +134,11 @@ function TrackHero({
               {track.title || "Track"}
             </PlayerOriginLink>
           </h2>
-          <TrackArtistLabel label={artistLabel} path={artistPath} />
+          <TrackArtistLabel
+            label={artistLabel}
+            path={artistPath}
+            artistMbids={(track.artistMbids ?? []).map((mbid) => String(mbid))}
+          />
         </div>
         <div className="player-now__track-icons">
           {favorite ? (
@@ -316,6 +351,7 @@ function RelatedVideosCard({
 
   const videos = videosQuery.data?.videos ?? [];
   const featured = videos.find((video) => video.videoId === selectedId) ?? videos[0];
+  const featuredSrc = useYoutubeEmbedSrc(featured?.embedUrl ?? "");
   if (!featured) return null;
 
   const others = videos.filter((video) => video.videoId !== featured.videoId);
@@ -333,9 +369,9 @@ function RelatedVideosCard({
       </div>
       <div className="player-now__video-featured">
         <div className="player-now__video-frame">
-          {playingId === featured.videoId ? (
+          {playingId === featured.videoId && featuredSrc ? (
             <iframe
-              src={`${featured.embedUrl}?rel=0&autoplay=1`}
+              src={featuredSrc}
               title={`${artistName} - ${featured.trackTitle}`}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
               referrerPolicy="strict-origin-when-cross-origin"

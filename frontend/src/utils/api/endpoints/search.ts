@@ -104,6 +104,10 @@ export const labelSearchQuery = (query: string) =>
 export const searchUnified = (query: string, { limit = 5 }: { limit?: number } = {}) =>
   queryClient.fetchQuery(unifiedSearchQuery(query, limit));
 
+/** Resolve a pasted streaming link (YouTube Music, Spotify, Apple Music...) to an artist/album/track. */
+export const resolveSearchLink = (url: string, { signal }: { signal?: AbortSignal } = {}) =>
+  parseResponse(searchClient.link.$get({ query: { url } }, { init: { signal } }));
+
 export const searchLibrary = (query: string, { limit = 5 }: { limit?: number } = {}) =>
   queryClient.fetchQuery(librarySearchQuery(query, limit));
 

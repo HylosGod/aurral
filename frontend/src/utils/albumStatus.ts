@@ -98,15 +98,54 @@ export const describeAlbumStatus = ({ status, recovery, releaseDate }: AlbumStat
   };
 };
 
+type RetryAlbum = {
+  releaseGroupMbid?: string | null;
+  mbid?: string | null;
+  id?: string | number | null;
+  foreignAlbumId?: string | null;
+  title?: string | null;
+  albumName?: string | null;
+  metadata?: { id?: string | null; foreignAlbumId?: string | null } | null;
+};
+
+type RetryArtist = {
+  mbid?: string | null;
+  id?: string | number | null;
+  foreignArtistId?: string | null;
+  name?: string | null;
+  artistName?: string | null;
+  metadata?: { id?: string | null; foreignArtistId?: string | null } | null;
+};
+
+const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+/**
+ * Provider-only artists have no MusicBrainz ID. Fall back to the fork ID or
+ * library row ID so "Download missing tracks" resolves the same album/artist
+ * the user is looking at instead of sending empty MBIDs.
+ */
 export const buildAlbumRetryPayload = ({
   album,
   artist,
 }: {
-  album?: { releaseGroupMbid?: string | null; mbid?: string | null; title?: string | null };
-  artist?: { mbid?: string | null; name?: string | null } | null;
+  album?: RetryAlbum;
+  artist?: RetryArtist | null;
 } = {}) => ({
-  albumMbid: album?.releaseGroupMbid || album?.mbid || "",
-  albumName: album?.title || "",
-  artistMbid: artist?.mbid || "",
-  artistName: artist?.name || "",
+  albumMbid: text(
+    album?.releaseGroupMbid ||
+      album?.mbid ||
+      album?.metadata?.foreignAlbumId ||
+      album?.foreignAlbumId ||
+      album?.metadata?.id ||
+      album?.id,
+  ),
+  albumName: text(album?.title || album?.albumName),
+  artistMbid: text(
+    artist?.mbid ||
+      artist?.metadata?.foreignArtistId ||
+      artist?.foreignArtistId ||
+      artist?.metadata?.id ||
+      artist?.id,
+  ),
+  artistName: text(artist?.name || artist?.artistName),
 });

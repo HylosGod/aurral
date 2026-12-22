@@ -1,3 +1,5 @@
+// Fork wiring point (import): temp-folder space gate status.
+import { SpaceGateBanner } from "../fork/SpaceGate";
 import "./ActivityPage.css";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -633,6 +635,8 @@ function ActivityStatusBanners({
           Downloads are paused. Tracks already downloading will finish.
         </p>
       ) : null}
+      {/* Fork wiring point (docs/FORK.md): temp-folder space gate status. */}
+      {isQueueView ? <SpaceGateBanner /> : null}
       {error ? (
         <StatePanel
           role="alert"

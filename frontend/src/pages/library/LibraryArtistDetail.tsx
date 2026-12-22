@@ -1,6 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { parseResponse } from "hono/client";
+import { Navigate, useSearchParams } from "react-router";
+import { artistsClient } from "../../utils/api/clients/artists.ts";
 import { Info, Pause, Play, Shuffle, Sparkles } from "../../components/icons";
 import { useCollectionTint } from "../../hooks/useCollectionTint.ts";
 import {
@@ -20,6 +22,7 @@ import {
   type LibraryAlbum,
   type LibraryArtist,
 } from "../../utils/libraryPageData.ts";
+import { containedSingleAlbumIds, isSingleLike } from "../../utils/containedSingles.ts";
 import {
   LIBRARY_SOURCE,
   type LibraryActions,
@@ -34,8 +37,6 @@ type RenderAlbumCard = (album: LibraryAlbum, options?: AlbumCardOptions) => Reac
 const MOST_PLAYED = 10;
 
 const count = (total: number, unit: string) => `${total} ${unit}${total === 1 ? "" : "s"}`;
-
-const isSingle = (album: LibraryAlbum) => ["Single", "EP"].includes(releaseTypeOf(album) ?? "");
 
 function ReleaseSection({
   title,
@@ -165,23 +166,92 @@ function ArtistDetailHero({
   );
 }
 
-function buildArtistSections(artist: LibraryArtist, albums: LibraryAlbum[]) {
+function buildArtistSections(
+  artist: LibraryArtist,
+  albums: LibraryAlbum[],
+  getAlbumTracks: (album: LibraryAlbum) => { id: string | number }[],
+) {
+  const contained = containedSingleAlbumIds(albums, getAlbumTracks);
   const owned = albums
     .filter((album) => String(album.artistId) === String(artist.id))
+    .filter((album) => !contained.has(String(album.id)))
     .sort(newestReleaseFirst);
   const { mbid } = artist;
+  // Without an MBID, "appears on" can only be what the library already holds.
+  // With one, Featured on lists every release from the metadata sources.
   const appearsOn = mbid
-    ? albums
-        .filter((album) => !owned.includes(album) && album.creditedArtistMbids?.includes(mbid))
-        .sort(newestReleaseFirst)
-    : [];
-  const releases = owned.filter((album) => !isSingle(album));
+    ? []
+    : albums
+        .filter((album) => String(album.artistId) !== String(artist.id))
+        .sort(newestReleaseFirst);
+  const releases = owned.filter((album) => !isSingleLike(album));
   const sections = [
     { title: "Albums", albums: releases, showArtist: false },
-    { title: "Singles and EPs", albums: owned.filter(isSingle), showArtist: false },
+    { title: "Singles and EPs", albums: owned.filter(isSingleLike), showArtist: false },
     { title: "Appears on", albums: appearsOn, showArtist: true },
   ].filter((section) => section.albums.length);
   return { owned, releases, sections };
+}
+
+type FeaturedOnItem = {
+  id: string;
+  title: string;
+  "primary-type"?: string;
+  "first-release-date"?: string | null;
+  "artist-credit"?: { name?: string; artist?: { id?: string; name?: string } }[];
+};
+
+function FeaturedOnSection({ artist }: { artist: LibraryArtist }) {
+  const mbid = artist.mbid;
+  const { data } = useQuery({
+    queryKey: ["library-artist-featured-on", mbid],
+    queryFn: ({ signal }) =>
+      parseResponse(
+        artistsClient[":mbid"]["appears-on"].$post(
+          {
+            param: { mbid: encodeURIComponent(mbid ?? "") },
+            json: { offset: 0, limit: 24 },
+          },
+          { init: { signal } },
+        ),
+      ),
+    enabled: Boolean(mbid),
+    staleTime: 5 * 60_000,
+  });
+  const items = (data?.items ?? []) as FeaturedOnItem[];
+  if (!mbid || items.length === 0) return null;
+  return (
+    <section className="library-artist__section">
+      <div className="native-library-section-heading">
+        <h2>Featured on</h2>
+        <RouteLink
+          to={`/artist/${encodeURIComponent(mbid)}/appears-on`}
+          className="section-show-all"
+        >
+          Show all
+        </RouteLink>
+      </div>
+      <ul className="library-artist__featured-list">
+        {items.map((item) => {
+          const credit = item["artist-credit"]?.[0];
+          const ownerId = credit?.artist?.id || mbid;
+          const year = String(item["first-release-date"] || "").slice(0, 4);
+          return (
+            <li key={item.id}>
+              <RouteLink
+                to={`/artist/${encodeURIComponent(ownerId)}/release-group/${encodeURIComponent(item.id)}`}
+              >
+                {item.title}
+              </RouteLink>
+              <span className="library-artist__featured-meta">
+                {[credit?.name, item["primary-type"], year].filter(Boolean).join(" · ")}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 export function LibraryArtistDetail({
@@ -215,16 +285,31 @@ export function LibraryArtistDetail({
   const detailTint = useCollectionTint(artist.coverUrl);
   const { data: plays } = useQuery({
     ...libraryArtistPlaysQueryOptions(String(artist.id)),
-    enabled: topTracks !== null,
+    enabled: topTracks !== null && !hasMbid(artist),
   });
+  // The full artist page is the standard page, provider-backed when
+  // MusicBrainz has no artist: never gate it on an MBID.
+  const discoveryTarget = hasMbid(artist)
+    ? `/artist/${encodeURIComponent(artist.mbid)}`
+    : `/artist/fork-artist-name:${encodeURIComponent(artist.name || "")}`;
+  if (artist.name) {
+    return <Navigate to={discoveryTarget} replace state={actions.discoverArtistState(artist)} />;
+  }
   const name = artist.name || "Unknown Artist";
-  const { owned, releases, sections } = buildArtistSections(artist, albums);
+  const { owned, releases, sections } = buildArtistSections(
+    artist,
+    albums,
+    actions.getAlbumTracks,
+  );
   const tracks = owned.flatMap(actions.getAlbumTracks);
   const playable = tracks.some((track) => firstAvailableFile(track));
   const trackTotal = new Set(
     tracks.filter((track) => firstAvailableFile(track)).map((track) => String(track.id)),
   ).size;
-  const mostPlayed = (topTracks ?? tracks).slice(0, MOST_PLAYED);
+  // The artist's own songs only: a featured appearance belongs to "Appears on".
+  const ownTrackIds = new Set(tracks.map((track) => String(track.id)));
+  const playedOwn = (topTracks ?? []).filter((track) => ownTrackIds.has(String(track.id)));
+  const mostPlayed = (playedOwn.length > 0 ? playedOwn : tracks).slice(0, MOST_PLAYED);
   const isCurrent =
     actions.matchesSource(LIBRARY_SOURCE) &&
     tracks.some((track) => String(track.id) === String(actions.currentTrack?.id));
@@ -300,6 +385,7 @@ export function LibraryArtistDetail({
               }
             />
           ))}
+          <FeaturedOnSection artist={artist} />
           {sections.length ? null : (
             <EmptyState title="No albums" message="No albums for this artist." />
           )}

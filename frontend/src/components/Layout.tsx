@@ -34,6 +34,7 @@ import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
 import UserProfileMenu from "./UserProfileMenu";
+import { ShazamIdentifyButton } from "./ShazamIdentifyButton";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
 import { useAuth } from "../contexts/AuthContext";
@@ -201,6 +202,7 @@ function LayoutTopbar({
       )}
 
       <div className="app-header-actions">
+        <ShazamIdentifyButton />
         <LayoutInboxControl afterPaint={afterPaint} showInboxPlaceholder={showInboxPlaceholder} />
         <UserProfileMenu />
         {headerActions}

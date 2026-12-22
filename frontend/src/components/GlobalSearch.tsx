@@ -14,7 +14,12 @@ import { parseResponse } from "hono/client";
 import { staticPlaylistsClient } from "../utils/api/clients/staticPlaylists.ts";
 import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { librarySearchQuery, unifiedSearchQuery } from "../utils/api/endpoints/search.ts";
+import {
+  librarySearchQuery,
+  resolveSearchLink,
+  unifiedSearchQuery,
+} from "../utils/api/endpoints/search.ts";
+import { linkLabel, linkTarget } from "../utils/searchLink.ts";
 import {
   buildUnifiedSuggestionSections,
   flattenSuggestionSections,
@@ -40,8 +45,9 @@ import { describeAlbumRequestResult, getAlbumAddAction } from "../utils/albumAdd
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useStaticPlaylists } from "../hooks/useStaticPlaylists";
+import { useVoiceSearch } from "../hooks/useVoiceSearch";
 import { useNavigate, useLocation } from "react-router";
-import { Clock, Search } from "./icons";
+import { Clock, Mic, Search } from "./icons";
 import { DotLoader } from "./DotLoader";
 import AddActionButton from "./AddActionButton";
 import SearchLibraryCheck from "./SearchLibraryCheck";
@@ -50,6 +56,11 @@ import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
 import { asApiError } from "../utils/api/core.ts";
+
+const HTTP_URL = /^https?:\/\//i;
+
+const shouldShowSuggestions = (open: boolean, query: string) =>
+  open && !HTTP_URL.test(query);
 
 type SuggestionMode = "tag" | "unified";
 type SuggestionItem = SearchSuggestion & {};
@@ -305,6 +316,27 @@ function useResetOnRoute(routeKey: string, onReset: () => void) {
   }
 }
 
+function VoiceSearchButton({
+  voice,
+  loading,
+}: {
+  voice: ReturnType<typeof useVoiceSearch>;
+  loading: boolean;
+}) {
+  if (!voice.available || loading) return null;
+  return (
+    <button
+      type="button"
+      className={`global-search__voice${voice.listening ? " is-listening" : ""}`}
+      aria-label={voice.listening ? "Listening for a song" : "Search by voice"}
+      onClick={voice.start}
+      disabled={voice.listening}
+    >
+      <Mic aria-hidden="true" />
+    </button>
+  );
+}
+
 function GlobalSearch() {
   const [searchQuery, setSearchQuery] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -332,10 +364,20 @@ function GlobalSearch() {
   const canAddAlbum = hasPermission("addAlbum");
   const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
   const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
+  const handleVoiceNoMatch = useCallback((text: string) => {
+    setSearchQuery(text);
+    setSuggestionsOpen(true);
+    inputRef.current?.focus();
+  }, []);
+  const voiceSearch = useVoiceSearch(handleVoiceNoMatch);
 
   const trimmedQuery = searchQuery.trim();
   const { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows } =
-    useSearchQueries(suggestionsOpen, trimmedQuery, albumOverrides);
+    useSearchQueries(
+      shouldShowSuggestions(suggestionsOpen, trimmedQuery),
+      trimmedQuery,
+      albumOverrides,
+    );
 
   const selectableRows = useMemo(() => {
     if (suggestionMode === "tag") return suggestionRows;
@@ -439,9 +481,38 @@ function GlobalSearch() {
     [navigate, closeAutocomplete, rememberSearch],
   );
 
+  const openSearchLink = useCallback(
+    async (raw: string) => {
+      try {
+        const resolved = await resolveSearchLink(raw.trim());
+        const label = linkLabel(resolved);
+        if (label) showInfo(`Link: ${label}`);
+        const target = await linkTarget(resolved);
+        if (target) navigate(target);
+        else showError("Couldn't read that link");
+      } catch (error) {
+        showError(getApiErrorMessage(error, "Couldn't read that link"));
+      } finally {
+        setSearchQuery("");
+        closeAutocomplete();
+        setInputFocused(false);
+      }
+    },
+    [closeAutocomplete, navigate, showError, showInfo],
+  );
+
+  const runSearch = useCallback(
+    (value: string) => {
+      if (HTTP_URL.test(value.trim())) return openSearchLink(value);
+      navigateToSearch(value);
+      return undefined;
+    },
+    [navigateToSearch, openSearchLink],
+  );
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    navigateToSearch(searchQuery);
+    void runSearch(searchQuery);
   };
 
   const handleSuggestionSelect = useCallback(
@@ -722,6 +793,7 @@ function GlobalSearch() {
               <DotLoader size="md" label={null} />
             </div>
           )}
+          <VoiceSearchButton voice={voiceSearch} loading={loadingSuggestions} />
         </div>
       </div>
 

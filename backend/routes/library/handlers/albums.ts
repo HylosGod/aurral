@@ -39,10 +39,10 @@ const requestInput = v.object({
   albumName: v.optional(v.nullable(v.string())),
   artistMbid: v.optional(v.nullable(v.string())),
   artistName: v.optional(v.nullable(v.string())),
-  releaseMbid: v.optional(v.nullable(v.pipe(v.string(), v.regex(UUID_REGEX)))),
+  releaseMbid: v.optional(v.nullable(v.string())),
 });
 
-const editionInput = v.object({ releaseMbid: v.pipe(v.string(), v.regex(UUID_REGEX)) });
+const editionInput = v.object({ releaseMbid: v.string() });
 
 const monitoredInput = v.object({ monitored: v.optional(v.boolean()) });
 

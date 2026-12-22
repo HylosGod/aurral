@@ -4,7 +4,11 @@
 // durationMs/MBIDs/aliases) without renaming established fields, and attaches
 // the semantic variant profile extracted from the requested title.
 
-import { extractVariants } from "./semanticPolicy.ts";
+import {
+  extractVariants,
+  hasRadioEditMarker,
+  stripCleanVersionMarkers,
+} from "./semanticPolicy.ts";
 import type { ReleaseTrack } from "./semanticPolicy.ts";
 import { getYear } from "../providers/metadataRanking.ts";
 import { cleanText } from "./candidateNormalizer.ts";
@@ -30,6 +34,7 @@ type TrackContext = {
   albumTrackCount?: unknown;
   albumTrackTitles?: unknown;
   secondaryTypes?: unknown;
+  requireExplicit?: unknown;
 };
 
 function cleanTextList(value: unknown) {
@@ -54,7 +59,19 @@ export type SearchTrackRequest = Partial<
 >;
 
 export function buildTrackRequest(context: TrackContext = {}) {
-  const trackName = cleanText(context.trackName);
+  // An explicit-only replacement must anchor on the base recording, not on
+  // the clean edit being replaced: searching the radio edit's title
+  // preferentially finds more radio edits (and their markers are filtered
+  // out anyway). Strip the version markers; the clean copy's duration stays
+  // as evidence, so a longer explicit counterpart lands as held-for-review
+  // for approval instead of being auto-rejected on length.
+  const requireExplicit = context.requireExplicit === true;
+  const rawTrackName = cleanText(context.trackName);
+  const trackName = requireExplicit ? stripCleanVersionMarkers(rawTrackName) : rawTrackName;
+  // A radio edit is a structurally different cut, so an explicit replacement
+  // for one must differ in length; a same-length landing is the edit again
+  // (mislabeled listings pass title checks). The validator enforces this.
+  const explicitMustDifferInLength = requireExplicit && hasRadioEditMarker(rawTrackName);
   return {
     artistName: cleanText(context.artistName),
     artistAliases: cleanTextList(context.artistAliases),
@@ -83,6 +100,8 @@ export function buildTrackRequest(context: TrackContext = {}) {
     albumTrackCount: cleanPositiveInt(context.albumTrackCount),
     albumTrackTitles: cleanTextList(context.albumTrackTitles),
     secondaryTypes: cleanTextList(context.secondaryTypes),
+    requireExplicit,
+    explicitMustDifferInLength,
   };
 }
 

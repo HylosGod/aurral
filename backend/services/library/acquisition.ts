@@ -43,6 +43,7 @@ import { getLibraryForTrackIds, invalidateLibraryQueryCache } from "../libraryQu
 import { scheduleLibraryScan } from "../libraryScanWorker.ts";
 import { logger } from "../logger.ts";
 import { clearAlbumMonitoringExclusion } from "../monitoringStore.ts";
+
 import type { NormalizedAlbum, NormalizedRelease } from "../providers/metadataMappers.ts";
 import {
   getAlbumByMbid as getMetadataAlbumByMbid,
@@ -226,6 +227,8 @@ function saveNewArtist(
   );
 }
 
+const artistByMbid = (mbid: string) => (mbid ? libraryArtistFallback(mbid) : null);
+
 export async function addArtistCore(
   mbid: string,
   artistName: string,
@@ -235,6 +238,53 @@ export async function addArtistCore(
   const requestedName = artistName.trim();
   if (!normalizedMbid || !requestedName) {
     return { error: "artist MBID and name are required", statusCode: 400 };
+  }
+  if (normalizedMbid.startsWith("fork-artist-")) {
+    const { getForkDb } = await import("../../fork/db/forkDb.ts");
+    const rawRow: unknown = getForkDb().prepare("SELECT * FROM fork_artists WHERE fork_id = ?").get(normalizedMbid);
+    if (!isRecord(rawRow)) return { error: "Artist not found in fork catalog", statusCode: 404, code: "artist_not_found" };
+    const row = rawRow;
+    const rowMbid = typeof row.mbid === "string" ? row.mbid.trim() : "";
+    const name = String(typeof row.name === "string" ? row.name : requestedName || "Unknown Artist").trim();
+    const imageUrl = typeof row.image_url === "string" && row.image_url ? row.image_url : null;
+    let genres: string[] = [];
+    try {
+      const g: unknown = JSON.parse(typeof row.genres_json === "string" ? row.genres_json : "[]");
+      if (Array.isArray(g)) genres = g.filter((x): x is string => typeof x === "string");
+    } catch {}
+    const identityKey = buildIdentityKey("fork-artist", normalizedMbid);
+    // A fork artist that already carries a MusicBrainz ID belongs to that
+    // artist. Reuse the MBID row instead of creating a second artist with the
+    // same name and MBID; only fall back to the fork identity when it doesn't.
+    const canonical = artistByMbid(rowMbid);
+    const existing =
+      canonical ?? libraryArtistFallback(identityKey) ?? libraryArtistFallback(normalizedMbid);
+    if (existing) {
+      scheduleReleaseMetadataRefresh();
+      return libraryArtistFallback(existing.id) ?? existing;
+    }
+    const artist = db.transaction(() =>
+      upsertLibraryArtist({
+        identityKey,
+        mbid: rowMbid || null,
+        name,
+        metadata: {
+          id: normalizedMbid,
+          foreignArtistId: normalizedMbid,
+          name,
+          image: imageUrl,
+          images: imageUrl ? [{ type: "image", image: imageUrl, thumbnails: { small: imageUrl, large: imageUrl } }] : [],
+          genres,
+          added: new Date().toISOString(),
+          monitored: false,
+          librarySource: "fork",
+        },
+      }),
+    ).immediate();
+    setLibraryManagement({ entityKind: "artist", entityId: artist.id, monitorMode: "none" });
+    invalidateLibraryQueryCache();
+    scheduleReleaseMetadataRefresh();
+    return libraryArtistFallback(artist.id) ?? { error: "Artist was added but could not be read back", statusCode: 500 };
   }
   const resolvedMonitoring = resolveMonitoringRequest(options.monitoring);
   if (isLibraryFailure(resolvedMonitoring)) return resolvedMonitoring;
@@ -604,6 +654,10 @@ async function finishAlbumInternal(
   );
   if (!ctx.canChangeJobs()) return { status: "skipped" };
 
+  // Soundtracks stay ordinary albums. A soundtrack assembled from songs the
+  // library already owns is settled from those copies by the grab layer
+  // (trySoundtrackLibraryConversion) - never mirrored into the user's
+  // playlists, and never downloaded twice as a separate release.
   const queued = await queueMissingTracks(album, missingTracks, ctx);
   if (!queued) return { status: "skipped" };
 
@@ -825,7 +879,7 @@ function validateAlbumMetadata(
   requestedReleaseMbid: string | null | undefined,
 ): ValidatedAlbumPayload | LibraryFailure {
   const artistMbid = normId(artist.mbid);
-  const identityError = verifyAlbumIdentity(metadata, normalizedAlbumMbid, artistMbid);
+  const identityError = normalizedAlbumMbid.startsWith("fork-album-") ? null : verifyAlbumIdentity(metadata, normalizedAlbumMbid, artistMbid);
   if (identityError) return identityError;
 
   const selected = selectReleaseAndTracks(metadata, edition, existingAlbum, requestedReleaseMbid);
@@ -1319,19 +1373,32 @@ export async function requestAlbumFromSearch(
     addAlbum,
   },
 ) {
-  const [albumMbid, albumName] = requirePair(
+  const [albumReference, albumName] = requirePair(
     input.albumMbid,
     input.albumName,
     "albumMbid and albumName are required",
   );
-  const [artistMbid, artistName] = requirePair(
+  const [artistReference, artistName] = requirePair(
     input.artistMbid,
     input.artistName,
     "artistMbid and artistName are required",
   );
   const user = input.user ?? null;
 
-  const existingAlbum = libraryAlbumForReference(albumMbid);
+  // The UI sends the identifier of the row it is showing. For provider-only
+  // artists/albums that is a fork ID or a numeric library ID, not an MBID.
+  // Resolve those to the canonical metadata reference before metadata lookup.
+  const existingAlbum = libraryAlbumForReference(albumReference);
+  const albumMbid = existingAlbum?.releaseGroupMbid || existingAlbum?.mbid || albumReference;
+  const referencedArtist = deps.getArtist(artistReference);
+  // Keep fork IDs intact: they are the provider-only artist's identity, and
+  // addArtistCore resolves them from fork.db. MBIDs still win when present.
+  const artistMbid =
+    referencedArtist?.mbid ||
+    (artistReference.startsWith("fork-artist-")
+      ? artistReference
+      : String(referencedArtist?.id ?? artistReference));
+
   const { artist, createdArtist } = await resolveArtistForAlbumRequest(
     artistMbid,
     artistName,
@@ -1576,6 +1643,28 @@ export async function setAlbumEdition(albumId: string, releaseMbid: string) {
   const releaseGroupMbid = album?.releaseGroupMbid;
   if (!album || !releaseGroupMbid) {
     return { error: "Album was not found in the library", statusCode: 404 };
+  }
+  // Provider-only albums choose among the editions the metadata providers
+  // listed; the choice is stored in fork.db and trims the merged tracklist.
+  if (releaseGroupMbid.startsWith("fork-album-")) {
+    const [{ getForkDb }, { ensureForkAlbumDetails, writeSelectedEdition }] = await Promise.all([
+      import("../../fork/db/forkDb.ts"),
+      import("../../fork/metadata/resolveAlbum.ts"),
+    ]);
+    const forkDb = getForkDb();
+    const wanted = String(releaseMbid || "").trim();
+    if (!wanted) return { error: "The album has no such edition", statusCode: 422 };
+    const noRetag = { updated: 0, unchanged: [] as string[], failed: [] as string[] };
+    // Choosing the album's own entry means "no pin": show the deluxe union.
+    if (wanted === releaseGroupMbid) {
+      writeSelectedEdition(forkDb, releaseGroupMbid, null);
+      return { success: true as const, releaseMbid: wanted, retag: noRetag };
+    }
+    const details = await ensureForkAlbumDetails(forkDb, releaseGroupMbid);
+    const edition = details?.editions.find((entry) => entry.id === wanted) ?? null;
+    if (!edition) return { error: "The album has no such edition", statusCode: 422 };
+    writeSelectedEdition(forkDb, releaseGroupMbid, edition);
+    return { success: true as const, releaseMbid: edition.id, retag: noRetag };
   }
   let group: NormalizedAlbum;
   try {

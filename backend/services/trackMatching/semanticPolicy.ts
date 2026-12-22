@@ -181,6 +181,44 @@ export function detectNoise(value: string | null | undefined) {
   return NOISE_PATTERNS.filter((entry) => entry.pattern.test(text)).map((entry) => entry.value);
 }
 
+// A clean/edited marker is only a version when it sits in a version group
+// ("Song (Clean)", "Song - Clean Version", "Song (Radio Edit)"). The song's
+// own name may be "Clean", so this ignores the first group.
+export function hasCleanVersionMarker(value: string | null | undefined) {
+  const groups = String(value || "")
+    .split(/[()[\]{}]|\s[-–—]+\s/u)
+    .map(normalizeVariantText);
+  return groups
+    .slice(1)
+    .some((group) => /\b(?:clean|edited|censored|radio\s+(?:edit|version|mix))\b/.test(group));
+}
+
+const CLEAN_VERSION_WORDS = /\b(?:clean|edited|censored|radio\s+(?:edit|version|mix))\b/i;
+
+/** True when a radio edit/version/mix marker sits in a version group. */
+export function hasRadioEditMarker(value: string | null | undefined) {
+  const groups = String(value || "")
+    .split(/[()[\]{}]|\s[-–—]+\s/u)
+    .map(normalizeVariantText);
+  return groups.slice(1).some((group) => /\bradio\s+(?:edit|version|mix)\b/.test(group));
+}
+
+/**
+ * Title with clean-version marker groups removed ("Frontin' (radio mix)" ->
+ * "Frontin'"). A song actually named "Clean" is untouched (no marker group).
+ * Used to anchor explicit-replacement searches on the base recording instead
+ * of the clean edit being replaced.
+ */
+export function stripCleanVersionMarkers(value: string) {
+  let title = String(value || "").trim();
+  title = title.replace(/[\s]*[([{][^)\]}]*[)\]}]\s*/g, (whole) =>
+    CLEAN_VERSION_WORDS.test(whole) ? " " : whole,
+  );
+  const dash = /\s[-–—]+\s+([^-–—]+)$/.exec(title);
+  if (dash && CLEAN_VERSION_WORDS.test(dash[1] ?? "")) title = title.slice(0, dash.index);
+  return title.replace(/\s+/g, " ").trim();
+}
+
 // Variants where ANY difference between the requested and offered version is
 // a hard contradiction (mirrors the Soulseek matcher's hardMismatch set, so
 // the shared layer never loosens existing behavior).

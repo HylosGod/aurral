@@ -98,7 +98,13 @@ const PREFERRED_PORT = 5030;
 const UPLOAD_SLOTS = 3;
 const UPLOAD_SPEED_LIMIT_KIB = 1024;
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
-const STARTUP_TIMEOUT_MS = 25_000;
+// A managed slskd started with a forced share scan must walk every shared
+// file before it can serve searches. On a large library (tens of thousands
+// of files on a spinning disk) that takes well over ten minutes -- the old
+// 25s probe killed it mid-scan, and 10 minutes still only reached ~80%.
+// Allow thirty minutes; once a scan completes its fingerprint is saved and
+// later starts are fast.
+const STARTUP_TIMEOUT_MS = 30 * 60 * 1000;
 const STARTUP_POLL_MS = 250;
 const LOGIN_SETTLE_MS = 4_000;
 const STOP_TIMEOUT_MS = 5_000;
@@ -203,6 +209,7 @@ let runtimeState: ManagedSlskdRuntimeState = "stopped";
 let runtimeError: string | null = null;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let restartAttempts = 0;
+let launchFailures = 0;
 let stopping = false;
 let shutdownController = new AbortController();
 let transition: Promise<void> = Promise.resolve();
@@ -1758,10 +1765,25 @@ export async function syncManagedSlskd() {
         preferredPort,
         commitMode: "sync",
       });
+      launchFailures = 0;
     } catch (error) {
       logger.warn("slskd", "Could not start managed slskd", {
         message: asAppError(error)?.message || String(error),
       });
+      // A launch that fails before commit never reaches the exit handler, so
+      // nothing would retry it until the next settings change or restart.
+      // Schedule a retry with the same backoff as post-start crashes.
+      if (!isStopping()) {
+        launchFailures += 1;
+        const delay =
+          RESTART_DELAYS_MS[Math.min(launchFailures - 1, RESTART_DELAYS_MS.length - 1)] ?? 5_000;
+        clearRestartTimer();
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          void syncManagedSlskd();
+        }, delay);
+        restartTimer.unref();
+      }
     }
   });
 }

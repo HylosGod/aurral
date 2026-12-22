@@ -28,7 +28,7 @@ export default new Hono<AppEnv>()
   .basePath("/artists")
   .get("/:mbid/video", noCache, validate("query", videoQuery), async (c) => {
     const mbid = c.req.param("mbid");
-    if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
+    if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
 
     const { artistName, trackTitle } = c.req.valid("query");
     if (!artistName || !trackTitle) return c.json({ video: null }, 200);
@@ -41,7 +41,7 @@ export default new Hono<AppEnv>()
   })
   .get("/:mbid/videos", noCache, validate("query", artistVideosQuery), async (c) => {
     const mbid = c.req.param("mbid");
-    if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
+    if (!mbid.startsWith("fork-artist-") && !UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
 
     const { artistName, trackTitle, channelId, limit } = c.req.valid("query");
     if (!artistName) return c.json({ videos: [] }, 200);

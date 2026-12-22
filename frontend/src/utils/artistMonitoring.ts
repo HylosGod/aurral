@@ -20,11 +20,29 @@ export const buildArtistMonitoringItems = ({
   state,
   onSelect,
   onEditRules,
+  canChange = true,
 }: {
   state: ArtistMonitoringState | null | undefined;
   onSelect: (request: ArtistMonitoringRequest) => unknown;
   onEditRules: () => void;
+  canChange?: boolean;
 }) => {
+  if (!canChange) {
+    // Without changeMonitoring the only allowed action is adding an artist
+    // to monitoring with the default rules. Turning it off, or switching to
+    // custom rules, stays with admins.
+    if (!state || isArtistMonitored(state)) return [];
+    if (state.useDefault === false || state.rules) return [];
+    return [
+      {
+        id: "monitor:add",
+        label: "Add to monitoring",
+        radio: false,
+        selected: false,
+        onSelect: () => onSelect({ monitoring: { monitored: true } }),
+      },
+    ];
+  }
   const monitored = isArtistMonitored(state);
   return [
     {

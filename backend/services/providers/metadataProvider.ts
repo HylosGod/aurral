@@ -64,6 +64,14 @@ import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../searchText.t
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { isServingRequest } from "../requestContext.ts";
+// Fork wiring point (docs/FORK.md): provider-only catalogue hits from fork.db.
+import {
+  albumMergeKey,
+  appendMissing,
+  artistMergeKey,
+  forkAlbumSearchItems,
+  forkArtistSearchItems,
+} from "../../fork/search/catalogMerge.ts";
 
 type CachedMetadata<T> = { value: T; freshUntil: number; staleUntil: number };
 
@@ -1132,10 +1140,79 @@ async function loadPrimaryOrFallbackAlbum(
   }
 }
 
+async function getForkAlbumById(albumForkId: string): Promise<NormalizedAlbum | null> {
+  try {
+    const { getForkDb } = await import("../../fork/db/forkDb.ts");
+    const { ensureForkAlbumDetails } = await import("../../fork/metadata/resolveAlbum.ts");
+    const db = getForkDb();
+    const a = db.prepare(`SELECT a.*, ar.name as artist_name, ar.fork_id as artist_fork_id, ar.mbid as artist_mbid
+      FROM fork_albums a JOIN fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(albumForkId) as any;
+    if (!a) return null;
+    // Ask every enabled metadata provider for details; cached after one pass.
+    const details = await ensureForkAlbumDetails(db, albumForkId);
+    const tracks = details?.tracks ?? [];
+    const artistName = String(a.artist_name || "Unknown Artist");
+    const artistId = a.artist_mbid ? String(a.artist_mbid) : String(a.artist_fork_id);
+    const cover = details?.coverUrl ?? (a.cover_url ? String(a.cover_url) : null);
+    const mappedTracks = tracks.map((t, i) => ({
+      id: String(t.forkId || `${albumForkId}-${i+1}`),
+      recordingId: String(t.forkId || `${albumForkId}-${i+1}`),
+      oldRecordingIds: [] as string[],
+      title: String(t.title || "Unknown Track"),
+      trackNumber: t.trackNumber ?? (i+1),
+      trackPosition: t.trackNumber ?? (i+1),
+      mediumNumber: t.discNumber ?? 1,
+      durationMs: t.durationMs ?? null,
+      artistId,
+      previewUrl: t.previewUrl ?? null,
+    }));
+    const release = {
+      id: String(albumForkId),
+      title: String(a.title || "Untitled Release"),
+      status: "Official" as const,
+      country: [] as string[],
+      label: [] as string[],
+      labels: [] as { id: string; name: string; catalogNumber: string | null }[],
+      media: [{ format: "", name: "", position: 1 }],
+      trackCount: mappedTracks.length || (typeof a.track_count === 'number' ? a.track_count : null),
+      tracks: mappedTracks,
+      releaseDate: a.release_date ? String(a.release_date) : null,
+      disambiguation: "",
+    };
+    return {
+      id: String(albumForkId),
+      title: String(a.title || "Untitled Release"),
+      artistId,
+      artists: [{ id: artistId, name: artistName, sortName: artistName, type: null, status: null, disambiguation: null, overview: null, genres: [], aliases: [], images: [], links: [], rating: null, listeners: 0 }],
+      type: String(a.primary_type || "Album"),
+      secondaryTypes: [],
+      releaseDate: a.release_date ? String(a.release_date) : null,
+      disambiguation: "",
+      genres: [],
+      aliases: [],
+      overview: "",
+      images: cover ? [{ kind: "Cover", url: cover }] : [],
+      cover,
+      links: [],
+      labels: [],
+      releases: [release],
+      rating: null,
+      listeners: 0,
+    } as unknown as NormalizedAlbum;
+  } catch {
+    return null;
+  }
+}
+
 export async function getAlbumByMbid(
   albumMbid: string,
   { signal, forceRefresh = false, withFallbackReleases = false }: MetadataRequestOptions = {},
 ) {
+  if (String(albumMbid || "").startsWith("fork-album-")) {
+    const fork = await getForkAlbumById(String(albumMbid));
+    if (fork) return fork;
+    throw createMetadataNotFoundError();
+  }
   const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
   const album = await loadPrimaryOrFallbackAlbum(albumMbid, cacheKey, { signal, forceRefresh });
   if (!withFallbackReleases || album.releases.length > 0 || !UUID_REGEX.test(albumMbid)) {
@@ -1583,7 +1660,14 @@ export async function searchUnifiedCatalog(
     service: "Metadata",
     endpoint: "/v1/search",
   }).map(toNormalizedSearchLabel);
-  return { artists, albums, tracks, labels };
+  // Fork: merge provider-only artists/albums cached in fork.db. Both search
+  // endpoints (/api/search and /api/search/unified) read through here.
+  return {
+    artists: appendMissing(artists, forkArtistSearchItems(query, limit), artistMergeKey),
+    albums: appendMissing(albums, forkAlbumSearchItems(query, limit), albumMergeKey),
+    tracks,
+    labels,
+  };
 }
 
 export async function searchArtists(
@@ -1611,6 +1695,8 @@ export async function searchArtists(
     signal?.throwIfAborted();
     if (throwOnFailure) throw error;
   }
+  // Fork: a provider-only artist (no MusicBrainz entry) still has to be found.
+  items = appendMissing(items, forkArtistSearchItems(query), artistMergeKey);
   return {
     query,
     count: items.length,
@@ -1790,12 +1876,18 @@ export async function searchAlbums(
     artistName,
     options.sort ?? "relevance",
   );
+  // Fork: albums on artists MusicBrainz (or the metadata backend) never returns.
+  const combined = appendMissing(
+    filtered,
+    applyReleaseTypeFilter(forkAlbumSearchItems(query), options.releaseTypes ?? []),
+    albumMergeKey,
+  );
 
   return {
     query,
-    count: filtered.length,
+    count: combined.length,
     offset,
-    items: filtered.slice(offset, offset + limit),
+    items: combined.slice(offset, offset + limit),
   };
 }
 

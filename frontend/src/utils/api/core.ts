@@ -81,14 +81,38 @@ async function readBody(res: Response): Promise<unknown> {
   }
 }
 
-function handleUnauthorizedResponse(errorData: ApiErrorResponse["data"]) {
+let confirmingSession = false;
+
+/**
+ * A 401 does not sign the person out on its own: one request can race the
+ * session restore or fail during a tailnet hiccup. The server is asked once
+ * whether the session is really gone; only an explicit "invalid" clears it.
+ */
+async function handleUnauthorizedResponse(errorData: ApiErrorResponse["data"]) {
   const body = typeof errorData === "object" && errorData ? errorData : undefined;
   const isAurralAuthError =
     body?.error === "Unauthorized" ||
     body?.code === "AUTH_REQUIRED" ||
     body?.code === "SESSION_INVALID";
   if (isAurralAuthError) {
-    clearAuthStorage();
+    const token = getRequestToken();
+    if (!token) {
+      clearAuthStorage();
+      return;
+    }
+    if (confirmingSession) return;
+    confirmingSession = true;
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.status === 401) clearAuthStorage();
+    } catch {
+      // Network trouble (server restarting, tailnet down): keep the session.
+    } finally {
+      confirmingSession = false;
+    }
     return;
   }
   if (!body?.error || typeof body.error === "object") {

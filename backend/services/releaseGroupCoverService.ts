@@ -1,3 +1,4 @@
+import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import {
   buildStableImageProxyUrl,
@@ -114,6 +115,46 @@ async function fetchAlbumMetadataForCover(
 
 const trimOption = (value: string | undefined) => (value ?? "").trim();
 
+const libraryAlbumCoverStmt = db.prepare<[string, string], { metadata_json: string | null }>(
+  `SELECT metadata_json FROM library_albums
+   WHERE release_group_mbid = ? OR mbid = ? OR identity_key = ?
+   LIMIT 1`,
+);
+
+/**
+ * The library already stored this album's artwork when it was added. That is
+ * the most reliable local answer when the live metadata lookup has no cover
+ * (e.g. a soundtrack whose release-group art only exists on one release).
+ */
+function libraryAlbumCover(releaseGroupMbid: string): string | null {
+  const row = libraryAlbumCoverStmt.get(
+    releaseGroupMbid,
+    releaseGroupMbid,
+    `release-group:${releaseGroupMbid}`,
+  );
+  if (!row?.metadata_json) return null;
+  try {
+    const metadata: unknown = JSON.parse(row.metadata_json);
+    if (!metadata || typeof metadata !== "object") return null;
+    const images = (metadata as { images?: unknown }).images;
+    if (!Array.isArray(images)) return null;
+    for (const image of images) {
+      if (!image || typeof image !== "object") continue;
+      const record = image as { kind?: unknown; type?: unknown; url?: unknown; image?: unknown };
+      const url =
+        typeof record.url === "string"
+          ? record.url
+          : typeof record.image === "string"
+            ? record.image
+            : null;
+      if (url && /^https?:\/\//.test(url)) return url;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 async function classifyMetadataCover(
   cover: ReturnType<typeof foundCover>,
   cacheKey: string,
@@ -194,6 +235,11 @@ const fetchReleaseGroupCoverUncached = async (
     state,
   );
   if (fromMetadata.found) return fromMetadata.found;
+  const fromLibrary = foundCover(libraryAlbumCover(releaseGroupMbid));
+  if (fromLibrary) {
+    dbOps.setImage(cacheKey, fromLibrary.imageUrl);
+    return fromLibrary;
+  }
   const deezerCover = await findDeezerCover({
     artistName: initialArtistName || fromMetadata.artistName,
     deezerArtistId: fromMetadata.deezerArtistId,

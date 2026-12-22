@@ -2,13 +2,15 @@ import { SettingsInput } from "../components/SettingsField";
 import { useServerSettings } from "../SettingsProviders";
 import { DEFAULT_METADATA_BASE_URL } from "../utils";
 import { SettingsGroup, SettingsPage, SettingsRow } from "../SettingsLayout";
+// Fork wiring point (docs/FORK.md): provider list, Beets connection, outside indexes.
+import { ForkMetadataProviders } from "../../../fork/MetadataProvidersGroups";
 
 export function MetadataSection() {
   const { settings, updateSettings, health } = useServerSettings();
   const { metadata } = settings.integrations;
 
   return (
-    <SettingsPage title="Metadata">
+    <SettingsPage title="Metadata providers">
       <SettingsGroup title="Metadata server">
         <SettingsRow
           label="Base URL"
@@ -33,6 +35,7 @@ export function MetadataSection() {
           />
         </SettingsRow>
       </SettingsGroup>
+      <ForkMetadataProviders />
     </SettingsPage>
   );
 }

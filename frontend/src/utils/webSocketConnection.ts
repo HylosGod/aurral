@@ -8,6 +8,7 @@ import {
   type PlayerConnectClientMessage,
 } from "../../../lib/playerConnect.ts";
 import { API_BASE_URL, getRequestToken } from "./api/core.ts";
+import { recordTelemetry } from "./telemetry.ts";
 
 function getWsUrl() {
   const url = new URL("/ws", new URL(API_BASE_URL, window.location.href));
@@ -122,6 +123,12 @@ const scheduleReconnect = () => {
   clearReconnectTimer();
   const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 15000);
   reconnectAttempts += 1;
+  recordTelemetry({
+    kind: "websocket",
+    level: reconnectAttempts > 1 ? "warn" : "info",
+    message: "websocket reconnect scheduled",
+    details: { delayMs: delay, attempt: reconnectAttempts },
+  });
   reconnectTimer = setTimeout(() => {
     connectSocket();
   }, delay);
@@ -152,6 +159,12 @@ const sendHeartbeat = (currentSocket: WebSocket) => {
   }
   heartbeatTimeout = setTimeout(() => {
     heartbeatTimeout = null;
+    recordTelemetry({
+      kind: "websocket",
+      level: "warn",
+      message: "websocket heartbeat timeout",
+      details: { attempts: reconnectAttempts },
+    });
     retireSocket(currentSocket);
   }, HEARTBEAT_TIMEOUT_MS);
   return true;
@@ -204,6 +217,10 @@ function connectSocket() {
     syncSubscriptions();
     notifyConnectionState(true);
     startHeartbeat(currentSocket);
+    recordTelemetry({ kind: "websocket", level: "info", message: "websocket open" });
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new Event("aurral:serverready"));
+    }
 
     if (closeWhenPossible && !hasActiveListeners()) {
       try {
@@ -249,14 +266,21 @@ function connectSocket() {
   currentSocket.onerror = () => {
     if (socket !== currentSocket) return;
     notifyConnectionState(false);
+    recordTelemetry({ kind: "websocket", level: "warn", message: "websocket error" });
   };
 
-  currentSocket.onclose = () => {
+  currentSocket.onclose = (event) => {
     if (socket !== currentSocket) return;
     clearHeartbeat();
     notifyConnectionState(false);
     socket = null;
     socketClientId = null;
+    recordTelemetry({
+      kind: "websocket",
+      level: "warn",
+      message: "websocket closed",
+      details: { code: event.code, reason: event.reason || null, wasClean: event.wasClean },
+    });
     if (shouldReconnect && hasActiveListeners()) {
       scheduleReconnect();
     }
@@ -349,6 +373,43 @@ export const waitForWebSocketClientId = (timeoutMs = 3000): Promise<string | nul
     connectSocket();
   });
 };
+
+// A Wi-Fi <-> cellular switch usually keeps "a" network, so the browser's
+// online event alone is not enough. The Android shell dispatches
+// aurral:networkchange; both paths retry immediately instead of waiting for
+// the exponential backoff or the 30-second heartbeat.
+let networkChangeTimer: ReturnType<typeof setTimeout> | null = null;
+const handleNetworkChange = () => {
+  // Wi-Fi/cellular switches fire several connectivity events in a burst.
+  // Coalesce them so one switch cannot cause several reconnect cycles.
+  if (networkChangeTimer) clearTimeout(networkChangeTimer);
+  networkChangeTimer = setTimeout(() => {
+    networkChangeTimer = null;
+    reconnectAttempts = 0;
+    recordTelemetry({
+      kind: "websocket",
+      level: "info",
+      message: "network change: reconnecting socket",
+      details: { readyState: socket?.readyState ?? null },
+    });
+    if (!socket || socket.readyState !== OPEN) {
+      connectSocket();
+      return;
+    }
+    sendHeartbeat(socket);
+  }, 1500);
+};
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("online", handleNetworkChange);
+  window.addEventListener("aurral:networkchange", handleNetworkChange);
+  window.addEventListener("offline", () => notifyConnectionState(false));
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") handleNetworkChange();
+  });
+}
 
 export const sendWebSocketMessage = (payload: PlayerConnectClientMessage): boolean => {
   if (socket?.readyState !== OPEN) return false;

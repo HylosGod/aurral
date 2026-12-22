@@ -17,7 +17,7 @@ function slskdSource(job: DownloadJob) {
     : null;
 }
 
-function currentSource(job: DownloadJob) {
+export function currentSource(job: DownloadJob) {
   const source = job.downloadSource;
   if (source === "slskd") return slskdSource(job);
   const guid = job.releaseGuid;

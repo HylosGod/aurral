@@ -49,6 +49,16 @@ const defaultSettings = {
     automaticUpgrades: false,
     intervalDays: 2,
   },
+  smtp: {
+    enabled: false,
+    host: "",
+    port: 587,
+    secure: false,
+    username: "",
+    fromAddress: "",
+    fromName: "",
+    hasPassword: false,
+  },
   integrations: {
     slskd: {
       enabled: true,

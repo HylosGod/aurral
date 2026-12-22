@@ -9,7 +9,11 @@ export function artistReleaseKind({
   secondaryTypes?: readonly string[];
   typeKnown?: boolean;
 }): DiscographyKind {
-  if (typeKnown === false || secondaryTypes.some((entry) => entry !== "Compilation"))
+  // A remix is a normal release of the artist, not archive material.
+  if (
+    typeKnown === false ||
+    secondaryTypes.some((entry) => entry !== "Compilation" && entry !== "Remix")
+  )
     return "archive";
   if (type === "Compilation" || secondaryTypes.includes("Compilation")) return "compilations";
   if (type === "Album") return "albums";

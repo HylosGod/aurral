@@ -61,6 +61,7 @@ import { playEventsClient } from "../utils/api/clients/playEvents.ts";
 import { libraryRadioClient } from "../utils/api/clients/libraryRadio.ts";
 import { libraryTracksClient } from "../utils/api/clients/libraryTracks.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
+import { recordTelemetry } from "../utils/telemetry.ts";
 import {
   MEDIA_SESSION_SEEK_SECONDS,
   mediaKeyAction,
@@ -304,9 +305,63 @@ function trackSignature(state: QueueState, track: QueueEntry) {
   return `${state.queueRevision}:${track.entryId}:${track.src}`;
 }
 
+const MAX_NETWORK_RETRIES = 8;
+
 const undecodable = (error: MediaError | null) =>
   error != null &&
   (error.code === error.MEDIA_ERR_DECODE || error.code === error.MEDIA_ERR_SRC_NOT_SUPPORTED);
+
+function recordPlayRetry(
+  track: ReturnType<typeof trackAt>,
+  error: string | null,
+  attempts: Map<string, number>,
+) {
+  recordTelemetry({
+    kind: "playback",
+    level: "warn",
+    message: "play retried after error",
+    details: {
+      entryId: track?.entryId ?? null,
+      title: track?.title ?? null,
+      error,
+      attempt: track ? (attempts.get(track.entryId) ?? 0) : 0,
+    },
+  });
+}
+
+function recordTrackLoadError({
+  entryId,
+  title,
+  artist,
+  position,
+  flac,
+  attempt,
+  error,
+}: {
+  entryId: string;
+  title: string | null;
+  artist?: string | null;
+  position: number;
+  flac: boolean;
+  attempt: number;
+  error: MediaError | null;
+}) {
+  recordTelemetry({
+    kind: "playback",
+    level: "error",
+    message: "track load error",
+    details: {
+      entryId,
+      title: title ?? null,
+      artist: artist ?? null,
+      atSec: Math.round(position),
+      flac,
+      attempt,
+      code: error?.code ?? null,
+      reason: error?.message || null,
+    },
+  });
+}
 
 const isMissing = (src: string) =>
   fetch(src, { method: "HEAD", credentials: "same-origin", redirect: "manual" })
@@ -490,6 +545,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const restoredOwnerRef = useRef<string | null>(null);
   const [hydratedOwner, setHydratedOwner] = useState<string | null>(null);
   const resumeAtRef = useRef<{ entryId: string; position: number } | null>(null);
+  const loadErrorAttemptsRef = useRef(new Map<string, number>());
+  const pendingRetryRef = useRef<{
+    entryId: string;
+    timer: ReturnType<typeof setTimeout> | null;
+  }>({ entryId: "", timer: null });
   const channelRef = useRef<BroadcastChannel | null>(null);
   const [identity] = useState(createLocalDeviceIdentity);
   const device = identity.writerId;
@@ -556,6 +616,52 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     return 0;
   }, []);
 
+  const clearPendingRetry = useCallback((entryId?: string) => {
+    const pending = pendingRetryRef.current;
+    if (!pending.timer || (entryId && pending.entryId !== entryId)) return;
+    clearTimeout(pending.timer);
+    pendingRetryRef.current = { entryId: "", timer: null };
+  }, []);
+
+  const scheduleNetworkRetry = useCallback(
+    (track: ReturnType<typeof trackAt>, attempt: number) => {
+      if (!track) return;
+      clearPendingRetry();
+      const delay = Math.min(2000 * 2 ** Math.max(0, attempt - 1), 30000);
+      const timer = setTimeout(() => {
+        pendingRetryRef.current = { entryId: track.entryId, timer: null };
+        const current = stateRef.current;
+        if (trackAt(current, current.currentIndex)?.entryId !== track.entryId) return;
+        loadTrackRef.current(current, current.currentIndex, { autoplay: true });
+      }, delay);
+      pendingRetryRef.current = { entryId: track.entryId, timer };
+      recordTelemetry({
+        kind: "playback",
+        level: "warn",
+        message: "track load retry scheduled",
+        details: { entryId: track.entryId, attempt, delayMs: delay },
+      });
+    },
+    [clearPendingRetry],
+  );
+
+  const retryNetworkError = useCallback(
+    (
+      track: NonNullable<ReturnType<typeof trackAt>>,
+      position: number,
+      attempt: number,
+      error: MediaError | null,
+    ) => {
+      if (error?.code !== 2 || attempt > MAX_NETWORK_RETRIES) return false;
+      // A network read error is usually the tailnet rebinding. Keep the
+      // track alive and retry with backoff instead of showing an error.
+      resumeAtRef.current = { entryId: track.entryId, position };
+      scheduleNetworkRetry(track, attempt);
+      return true;
+    },
+    [scheduleNetworkRetry],
+  );
+
   const loadTrack = useCallback(
     (s: QueueState, playbackIndex: number, options: LoadTrackOptions = {}) => {
       const flac = options.flac ?? false;
@@ -569,17 +675,49 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (loadedSignatureRef.current === signature) return;
       loadedSignatureRef.current = signature;
       const startAt = consumeResumePosition(track.entryId);
+      // A retry after an error gets a distinct URL so the WebView builds a
+      // fresh media resource instead of reusing the broken one.
+      const retry = loadErrorAttemptsRef.current.get(track.entryId) ?? 0;
+      const playbackSrc =
+        retry > 0 ? `${src}${src.includes("?") ? "&" : "?"}aurral_retry=${retry}` : src;
 
       engine.load({
-        src,
+        src: playbackSrc,
         autoplay,
         startAt,
         onLoadError: async (error) => {
+          // A decode/stream error must not send the song back to 0: remember
+          // where it was so the fallback (or a later retry) resumes there.
+          const position = engine.getPosition();
+          const attempt = (loadErrorAttemptsRef.current.get(track.entryId) ?? 0) + 1;
+          loadErrorAttemptsRef.current.set(track.entryId, attempt);
+          recordTrackLoadError({
+            entryId: track.entryId,
+            title: track.title,
+            artist: track.artist,
+            position,
+            flac,
+            attempt,
+            error,
+          });
           loadedSignatureRef.current = null;
           const missing = !flac && (await isMissing(src));
           const cur = stateRef.current;
           if (trackAt(cur, cur.currentIndex)?.entryId !== track.entryId) return;
           if (missing) {
+            clearPendingRetry(track.entryId);
+            recordTelemetry({
+              kind: "playback",
+              level: "warn",
+              message: "track removed as missing",
+              details: {
+                entryId: track.entryId,
+                title: track.title,
+                artist: track.artist ?? null,
+                autoplay,
+                attempt,
+              },
+            });
             resumeAtRef.current = null;
             dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
             showInfo(
@@ -590,15 +728,23 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (!flac && undecodable(error) && flacFallback(original)) {
+            resumeAtRef.current = { entryId: track.entryId, position };
             loadTrackRef.current(stateRef.current, playbackIndex, { flac: true, autoplay });
             return;
           }
-          resumeAtRef.current = null;
+          if (retryNetworkError(track, position, attempt, error)) return;
+          resumeAtRef.current = { entryId: track.entryId, position };
           dispatch({ type: "SET_ERROR", error: "Couldn't play this track." });
           engine.pause();
         },
         onStart: () => {
-          if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
+          clearPendingRetry(track.entryId);
+          loadErrorAttemptsRef.current.delete(track.entryId);
+          // The audio is actually playing now: any earlier failure message
+          // (or missing-track streak) is stale.
+          if (stateRef.current.error || stateRef.current.missingStreak > 0) {
+            dispatch({ type: "CLEAR_ERROR" });
+          }
           sendNowPlaying(track);
         },
         onPlayed: () => recordPlay(track),
@@ -612,7 +758,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [consumeResumePosition, dispatch, engine, showInfo],
+    [clearPendingRetry, consumeResumePosition, dispatch, engine, retryNetworkError, showInfo],
   );
 
   const loadTrackAtIndex = useCallback(
@@ -627,6 +773,43 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     stateRef.current = state;
     loadTrackRef.current = loadTrack;
   });
+
+  // A Wi-Fi/cellular switch rebinds the tailnet sockets and can abort the
+  // current stream. Retry the same track at its saved position shortly after
+  // the network event instead of waiting for the person to press play.
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const retry = () => {
+      const current = stateRef.current;
+      const track = trackAt(current, current.currentIndex);
+      if (!track) return;
+      if (pendingRetryRef.current.timer && pendingRetryRef.current.entryId === track.entryId) {
+        clearPendingRetry();
+        loadTrackRef.current(current, current.currentIndex, { autoplay: true });
+        return;
+      }
+      const snapshot = engine.getSnapshot();
+      if (snapshot.isPlaying) return;
+      if (!snapshot.isStarting && !current.error) return;
+      loadTrackRef.current(current, current.currentIndex, { autoplay: true });
+      engine.play();
+    };
+    const onChange = () => {
+      for (const timer of timers.splice(0)) clearTimeout(timer);
+      for (const delay of [2000, 8000]) timers.push(setTimeout(retry, delay));
+    };
+    window.addEventListener("online", onChange);
+    window.addEventListener("aurral:networkchange", onChange);
+    // The WebSocket opening is the first proof that the tailnet is usable
+    // again; retrying before that just burns through the same dead socket.
+    window.addEventListener("aurral:serverready", onChange);
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      window.removeEventListener("online", onChange);
+      window.removeEventListener("aurral:networkchange", onChange);
+      window.removeEventListener("aurral:serverready", onChange);
+    };
+  }, [clearPendingRetry, engine]);
 
   useEffect(() => {
     if (state.currentIndex < 0) {
@@ -943,6 +1126,12 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const togglePlayPause = useCallback(() => {
     if (stateRef.current.queue.length === 0) return;
     if (stateRef.current.error) {
+      clearPendingRetry();
+      recordPlayRetry(
+        trackAt(stateRef.current, stateRef.current.currentIndex),
+        stateRef.current.error,
+        loadErrorAttemptsRef.current,
+      );
       dispatch({ type: "CLEAR_ERROR" });
       loadedSignatureRef.current = null;
       loadTrackAtIndex(stateRef.current.currentIndex);
@@ -961,7 +1150,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
       loadTrackAtIndex(stateRef.current.currentIndex);
     }
-  }, [dispatch, engine, loadTrackAtIndex]);
+  }, [clearPendingRetry, dispatch, engine, loadTrackAtIndex]);
 
   const playNext = useCallback(() => {
     dispatch({ type: "NEXT" });

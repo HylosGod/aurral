@@ -22,6 +22,7 @@ import { normalizeQualityProfile } from "./qualityProfileModel.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { downloadClientRegistry } from "./download/downloadClientSettings.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
+import { publicSmtpSettings, saveSmtpSettings } from "./mail.ts";
 
 const objectValue = v.record(v.string(), v.unknown());
 const asObject = (value: unknown) => (v.is(objectValue, value) ? value : undefined);
@@ -34,6 +35,7 @@ export const appSettingsPatch = v.object({
   security: v.optional(objectValue),
   inbox: v.optional(objectValue),
   dateTimeFormat: v.optional(v.unknown()),
+  smtp: v.optional(objectValue),
 });
 
 const INTEGRATION_KEYS = [
@@ -88,6 +90,7 @@ export function readAppSettings() {
   return {
     ...settings,
     downloadFolderPath: settings.downloadFolderPath || resolveDownloadRoot(),
+    smtp: publicSmtpSettings(),
     integrations: {
       ...settings.integrations,
       ...(settings.integrations.slskd && { slskd: publicSlskd }),
@@ -532,6 +535,12 @@ export async function saveAppSettings(
 
   const currentSettings = dbOps.getSettings();
   const newsBefore = getNewsSettings();
+  let savedSmtp = publicSmtpSettings();
+  if (input.smtp) {
+    const mailResult = saveSmtpSettings(input.smtp);
+    if ("error" in mailResult) return { error: mailResult.error };
+    savedSmtp = mailResult.settings;
+  }
   const localBypassWasEnabled = currentSettings.security.localNetworkBypass?.enabled === true;
   if (input.integrations) {
     const error = normalizeIntegrationPatch(input.integrations, currentSettings);
@@ -571,5 +580,5 @@ export async function saveAppSettings(
   if (localBypassWasEnabled && reconciled.security.localNetworkBypass.enabled !== true) {
     websocketService.reconcileAuthState();
   }
-  return { settings: stripPublicSlskdPassword(reconciled) };
+  return { settings: { ...stripPublicSlskdPassword(reconciled), smtp: savedSmtp } };
 }

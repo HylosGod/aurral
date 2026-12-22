@@ -30,3 +30,42 @@ export async function deleteUser(id: number) {
   await parseResponse(usersClient[":id"].$delete({ param: { id: String(id) } }));
   void refreshUsers();
 }
+
+/** Admin password reset: sets a temporary password (mailed to the user's
+ *  address when possible) and forces a new one on their next sign-in. */
+export async function resetUserPassword(id: number) {
+  const result = await parseResponse(
+    usersClient[":id"]["reset-password"].$post({ param: { id: String(id) } }),
+  );
+  void refreshUsers();
+  return result;
+}
+
+export type RegistrationRequest = InferResponseType<
+  (typeof usersClient)["registration-requests"]["$get"],
+  200
+>["requests"][number];
+
+export const REGISTRATION_REQUESTS_KEY = ["users", "registration-requests"] as const;
+
+export const useRegistrationRequests = () =>
+  useQuery({
+    queryKey: REGISTRATION_REQUESTS_KEY,
+    queryFn: ({ signal }) =>
+      parseResponse(usersClient["registration-requests"].$get({}, { init: { signal } })),
+    staleTime: 15_000,
+  });
+
+export async function decideRegistrationRequest(id: number, approve: boolean) {
+  if (approve) {
+    await parseResponse(
+      usersClient["registration-requests"][":id"].approve.$post({ param: { id: String(id) } }),
+    );
+    void refreshUsers();
+  } else {
+    await parseResponse(
+      usersClient["registration-requests"][":id"].deny.$post({ param: { id: String(id) } }),
+    );
+  }
+  void queryClient.invalidateQueries({ queryKey: REGISTRATION_REQUESTS_KEY });
+}

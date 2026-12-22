@@ -8,6 +8,8 @@ export interface RequestUser {
   status?: string;
   isProtected?: boolean;
   roleSource?: string;
+  /** The person must pick a new password before using the app. */
+  mustChangePassword?: boolean;
 }
 
 export type AppEnv = {

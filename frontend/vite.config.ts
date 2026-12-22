@@ -114,6 +114,53 @@ export default defineConfig(({ mode }) => {
                 },
               },
             },
+            {
+              // Rolling mirror of the app shell: the newest UI whenever the
+              // server answers, the last snapshot when it does not.
+              urlPattern: ({ request }) => request.mode === "navigate",
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "aurral-shell",
+                networkTimeoutSeconds: 4,
+                expiration: { maxEntries: 5 },
+              },
+            },
+            {
+              // Read-only API data so the mirrored UI still has content.
+              // Streams, artwork and previews are excluded (the native
+              // offline store owns audio; images are large and cheap to refetch).
+              urlPattern: ({ url, request }) =>
+                request.method === "GET" &&
+                /^\/(?:[^/]+\/)?api\/(?:library|artists|discover|playlists|search|download-status|users|settings|inbox)(?:\/|$)/.test(
+                  url.pathname,
+                ) &&
+                !url.pathname.includes("/stream") &&
+                !url.pathname.includes("/artwork") &&
+                !url.pathname.includes("/cover"),
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "aurral-data",
+                networkTimeoutSeconds: 4,
+                // Library pages are megabytes each (~7 MB per 100 tracks), so
+                // a few dozen entries already cover normal browsing while
+                // keeping the mirror bounded.
+                expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 7 },
+                cacheableResponse: { statuses: [200] },
+                plugins: [
+                  {
+                    // Only the session token varies between requests for the
+                    // same data; paging parameters identify different pages
+                    // and must stay in the key.
+                    cacheKeyWillBeUsed: async ({ request }: { request: Request }) => {
+                      const url = new URL(request.url);
+                      for (const key of ["token", "api_key"]) url.searchParams.delete(key);
+                      url.searchParams.sort();
+                      return url.toString();
+                    },
+                  },
+                ],
+              },
+            },
           ],
         },
         manifest: {

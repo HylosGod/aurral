@@ -1,3 +1,5 @@
+// Fork wiring point (import): temp-folder space gate.
+import { HOLD_DELAY_SECONDS, spaceGateHoldsMove } from "../fork/spaceGate/gate.ts";
 import type { PipelinePayload } from "./downloadPipeline.ts";
 import path from "path";
 import { asAppError } from "../../lib/errors.ts";
@@ -2310,6 +2312,9 @@ async function handleSingleTrackFinalize(
   }
   const inactiveOwner = deferForInactiveOwner(payload, job);
   if (inactiveOwner) return inactiveOwner;
+  // Fork wiring point (docs/FORK.md): space gate holds the move into the Library.
+  if (spaceGateHoldsMove(ctx.sourcePath, resolveDownloadRoot(ctx.playlistRoot)))
+    return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
   return commitValidatedSlskdFile({
     payload,
     job,

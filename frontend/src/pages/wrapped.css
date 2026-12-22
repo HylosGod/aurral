@@ -31,7 +31,7 @@
     100vw,
     calc(
       (
-          100dvh - 44px - var(--aurral-space-stack) * 3 - env(safe-area-inset-top) -
+          calc(var(--app-vh, 1vh) * 100) - 44px - var(--aurral-space-stack) * 3 - env(safe-area-inset-top) -
             env(safe-area-inset-bottom)
         ) *
         9 / 16

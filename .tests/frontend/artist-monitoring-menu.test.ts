@@ -54,6 +54,31 @@ test("an artist is monitored or not, and the menu opens its rules", () => {
   assert.deepEqual(edits, ["rules"]);
 });
 
+test("without changeMonitoring the menu only offers adding an unmonitored artist", () => {
+  const selected: { monitoring: { monitored: boolean } }[] = [];
+  const build = (state: Parameters<typeof buildArtistMonitoringItems>[0]["state"]) =>
+    buildArtistMonitoringItems({
+      state,
+      canChange: false,
+      onSelect: (request) => selected.push(request),
+      onEditRules: () => {},
+    });
+
+  assert.deepEqual(labels(build({ added: false })), ["Add to monitoring"]);
+  assert.deepEqual(labels(build({ added: true, monitored: false, useDefault: true })), [
+    "Add to monitoring",
+  ]);
+  assert.deepEqual(labels(build({ added: true, monitored: true })), []);
+  assert.deepEqual(labels(build({ added: true, monitored: false, useDefault: false })), []);
+  assert.deepEqual(
+    labels(build({ added: true, monitored: false, rules: { ...FACTORY_MONITOR_RULES } })),
+    [],
+  );
+
+  requireFixture(build({ added: false })[0]).onSelect();
+  assert.deepEqual(selected, [{ monitoring: { monitored: true } }]);
+});
+
 test("an artist not yet in the library reads as not monitored", () => {
   assert.equal(isArtistMonitored({ added: false, monitored: true }), false);
   assert.equal(describeArtistMonitoring({ added: true, monitored: false }), "Not monitored");

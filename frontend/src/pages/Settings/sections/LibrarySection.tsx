@@ -1,3 +1,5 @@
+// Fork wiring point (import): temp-folder space gate settings.
+import { SpaceGateSettingsGroup } from "../../../fork/SpaceGate";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { useQuery } from "@tanstack/react-query";
@@ -583,6 +585,8 @@ export function LibrarySection() {
   return (
     <SettingsPage title="Library">
       <LibraryFolderGroup />
+      {/* Fork wiring point (docs/FORK.md): temp-folder space gate settings. */}
+      <SpaceGateSettingsGroup />
       <PlaylistFilesGroup />
       <ReadOnlyFoldersGroup onChanged={refresh} />
       <MonitoringGroup />

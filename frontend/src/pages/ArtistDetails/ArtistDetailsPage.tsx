@@ -43,7 +43,7 @@ import { ArtistDetailsSimilar } from "./components/ArtistDetailsSimilar";
 import { ArtistDetailsPlaylists } from "./components/ArtistDetailsPlaylists";
 import { ArtistDetailsTour } from "./components/ArtistDetailsTour";
 import { ArtistDetailsListening } from "./components/ArtistDetailsListening";
-import { queryKeys } from "../../queryClient.ts";
+import { queryClient, queryKeys } from "../../queryClient.ts";
 import TooltipButton from "../../components/TooltipButton";
 import RouteLink from "../../components/RouteLink";
 import type { PlaylistSelection, PlaylistTrackIdentity } from "../../components/TrackPlaylistMenu";
@@ -514,6 +514,32 @@ function ArtistDetailsPage() {
     similar: true,
   });
   const canAddArtist = hasPermission("addArtist");
+  const [refreshingMetadata, setRefreshingMetadata] = useState(false);
+  const refreshArtistMetadata = async () => {
+    if (!mbid || refreshingMetadata) return;
+    setRefreshingMetadata(true);
+    try {
+      await parseResponse(
+        artistsClient[":mbid"].$get(
+          {
+            param: { mbid: encodeURIComponent(mbid) },
+            query: {
+              artistName: artistNameFromNav || undefined,
+              mode: "discography",
+              refresh: "true",
+            },
+          },
+          { init: { cache: "no-cache" } },
+        ),
+      );
+      await queryClient.invalidateQueries({ queryKey: ["artists"] });
+      showSuccess("Metadata refreshed");
+    } catch (error) {
+      showError(getApiErrorMessage(error, "Could not refresh metadata"));
+    } finally {
+      setRefreshingMetadata(false);
+    }
+  };
   const {
     lookup: artistFeedbackLookup,
     getFeedbackFlags,
@@ -699,6 +725,8 @@ function ArtistDetailsPage() {
         onTasteFeedback={handleCurrentArtistTasteFeedback}
         tasteFeedbackUsed={currentArtistFeedback}
         tasteActionPending={tasteActionPending}
+        onRefreshMetadata={() => void refreshArtistMetadata()}
+        refreshingMetadata={refreshingMetadata}
       />
 
       <div className="artist-top">

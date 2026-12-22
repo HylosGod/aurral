@@ -41,7 +41,9 @@ const coverQuery = v.object({
 
 const coverImageQuery = v.object({ artist: queryText, title: queryText });
 
-const editionQuery = v.object({ release: queryText });
+const editionQuery = v.object({ release: queryText, refresh: queryText });
+
+const refreshQuery = v.object({ refresh: queryText });
 
 const previewsQuery = v.object({
   artistMbid: queryText,
@@ -163,6 +165,58 @@ export default new Hono<AppEnv>()
   .get("/release-group/:mbid", cacheFor(3600), async (c) => {
     const mbid = c.req.param("mbid");
     try {
+      if (mbid.startsWith("fork-album-")) {
+        const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+        const db = getForkDb();
+        const a = db.prepare(`SELECT a.*, ar.name as artist_name, ar.fork_id as artist_fork_id FROM fork_albums a JOIN fork_artists ar on ar.fork_id=a.artist_fork_id WHERE a.fork_id=?`).get(mbid) as any;
+        if (!a) return c.json({ error: "Release not found" }, 404);
+        let cover = a.cover_url ? String(a.cover_url) : null;
+        if (cover && cover.includes('discogs.com')) {
+          cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
+        }
+        const bad = !cover || (cover.includes('discogs.com') && /\/h:(150|250)\/w:(150|250)\//.test(String(a.cover_url||'')));
+        if (bad) {
+          try {
+            const refs = db.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(mbid) as any[];
+            let dz = refs.find((r:any)=>r.provider_id==='deezer');
+            const { deezerSend } = await import("../../../services/apiClients/deezer.ts");
+            let deezerAlbumId = dz?.external_id ? String(dz.external_id) : null;
+            if (!deezerAlbumId) {
+              const q = `artist:"${String(a.artist_name||'').replace(/"/g,'')}" album:"${String(a.title||'').replace(/"/g,'')}"`;
+              const sr:any = await deezerSend(`/search/album`, { timeoutMs: 8000, query: { q, limit: 5 } });
+              const candidates = Array.isArray(sr?.data) ? sr.data : [];
+              const want = String(a.title||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+              const match = candidates.find((c:any)=> String(c?.title||'').toLowerCase().replace(/[^a-z0-9]+/g,'')===want) || candidates[0];
+              if (match?.id) { deezerAlbumId = String(match.id); try { db.prepare(`INSERT OR IGNORE INTO fork_source_refs (entity_kind, entity_fork_id, provider_id, external_id, url) VALUES ('album', ?, 'deezer', ?, ?)`).run(mbid, deezerAlbumId, `https://www.deezer.com/album/${deezerAlbumId}`); } catch {} }
+              const cCover = match?.cover_xl || match?.cover_big || match?.cover_medium || null;
+              if (cCover) cover = String(cCover);
+            } else {
+              const data:any = await deezerSend(`/album/${encodeURIComponent(deezerAlbumId)}`, { timeoutMs: 8000, query: {} });
+              cover = String(data?.cover_xl || data?.cover_big || data?.cover_medium || cover || '') || cover;
+            }
+            if (cover && cover !== a.cover_url) { try { db.prepare(`UPDATE fork_albums SET cover_url=? WHERE fork_id=?`).run(cover, mbid); } catch {} }
+          } catch {}
+        }
+        return c.json({
+          id: mbid,
+          mbid: a.mbid ? String(a.mbid) : mbid,
+          "release-group-mbid": a.mbid ? String(a.mbid) : mbid,
+          title: String(a.title || "Untitled Release"),
+          "primary-type": String(a.primary_type || "Album"),
+          "secondary-types": [],
+          "first-release-date": a.release_date ? String(a.release_date) : null,
+          "release-count": 0,
+          "total-track-count": a.track_count ?? null,
+          "artist-id": String(a.artist_fork_id),
+          "artist-name": String(a.artist_name || "Unknown Artist"),
+          artists: [{ id: String(a.artist_fork_id), name: String(a.artist_name || "Unknown Artist") }],
+          genres: [],
+          labels: [],
+          overview: "",
+          coverUrl: cover,
+          images: cover ? [{ kind: "Cover", url: cover }] : [],
+        }, 200);
+      }
       if (!UUID_REGEX.test(mbid)) {
         return c.json({ error: "Invalid MBID format" }, 400);
       }
@@ -197,6 +251,16 @@ export default new Hono<AppEnv>()
     const query = c.req.valid("query");
     const bypassCache = query.refresh === "true";
     try {
+      if (mbid.startsWith("fork-album-")) {
+        const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+        const { ensureForkAlbumDetails } = await import("../../../fork/metadata/resolveAlbum.ts");
+        const forkDb = getForkDb();
+        if (bypassCache) await ensureForkAlbumDetails(forkDb, mbid, { force: true }).catch(() => null);
+        const a = forkDb.prepare("SELECT cover_url FROM fork_albums WHERE fork_id=?").get(mbid) as any;
+        let cover = a?.cover_url ? String(a.cover_url) : null;
+        if (cover && cover.includes('discogs.com')) cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
+        return c.json({ images: cover ? [{ image: cover, front: true, types: ["Front"] }] : [], notFound: !cover, transientError: false }, 200);
+      }
       if (!UUID_REGEX.test(mbid)) {
         return c.json({ error: "Invalid MBID format", images: [] }, 400);
       }
@@ -245,6 +309,15 @@ export default new Hono<AppEnv>()
     validate("query", coverImageQuery),
     async (c) => {
       const mbid = c.req.param("mbid");
+      if (mbid.startsWith("fork-album-")) {
+        const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+        const a = getForkDb().prepare("SELECT cover_url FROM fork_albums WHERE fork_id=?").get(mbid) as any;
+        let cover = a?.cover_url ? String(a.cover_url) : null;
+        if (cover && cover.includes('discogs.com')) cover = cover.replace(/\/h:150\/w:150\//,'/h:600/w:600/').replace(/\/h:250\/w:250\//,'/h:600/w:600/');
+        if (!cover) return c.json({ error: "Cover not found" }, 404);
+        c.header("Cache-Control", "private, max-age=86400");
+        return c.redirect(cover, 302);
+      }
       if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
       const { artist, title } = c.req.valid("query");
       const cover = await fetchReleaseGroupCoverUrl(mbid, {
@@ -260,11 +333,42 @@ export default new Hono<AppEnv>()
       return c.redirect(cover.imageUrl, 302);
     },
   )
-  .get("/release-group/:mbid/editions", noCache, async (c) => {
+  .get("/release-group/:mbid/editions", noCache, validate("query", refreshQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    const force = c.req.valid("query").refresh === "true";
+    if (mbid.startsWith("fork-album-")) {
+      const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+      const { ensureForkAlbumDetails, readSelectedEdition } = await import(
+        "../../../fork/metadata/resolveAlbum.ts"
+      );
+      const db = getForkDb();
+      const details = await ensureForkAlbumDetails(db, mbid, { force });
+      if (!details?.album) return c.json({ editions: [], library: null }, 200);
+      const selected = readSelectedEdition(db, mbid);
+      const expanded = (name: string) => (/deluxe|expanded|bonus|anniversary|special/i.test(name) ? 1 : 0);
+      const options = details.editions
+        .map((edition) => ({
+          id: String(edition.id || mbid),
+          name: String(edition.name || details.album?.title || "Standard"),
+          date: edition.date ? String(edition.date) : null,
+          trackCount: Number(edition.trackCount || 0) || 0,
+          labels: [],
+        }))
+        .sort((left, right) => expanded(right.name) - expanded(left.name));
+      if (!options.some((edition) => edition.id === mbid)) {
+        options.unshift({
+          id: mbid,
+          name: String(details.album.title || "Standard"),
+          date: null,
+          trackCount: details.tracks.length,
+          labels: [],
+        });
+      }
+      return c.json({ editions: options, library: selected?.id ?? mbid }, 200);
+    }
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     try {
-      const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
+      const group = await getAlbumByMbid(mbid, { withFallbackReleases: true, forceRefresh: force });
       const current = libraryRelease(group);
       const editions = albumEditions(group, current);
       const releaseById = new Map(group.releases.map((release) => [release.id, release]));
@@ -299,11 +403,47 @@ export default new Hono<AppEnv>()
   })
   .get("/release-group/:mbid/tracks", noCache, validate("query", editionQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    const force = c.req.valid("query").refresh === "true";
+    if (mbid.startsWith("fork-album-")) {
+      const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+      const { ensureForkAlbumDetails, readSelectedEdition } = await import(
+        "../../../fork/metadata/resolveAlbum.ts"
+      );
+      const db = getForkDb();
+      // Every enabled metadata provider gets a say; the result is cached in fork.db.
+      const details = await ensureForkAlbumDetails(db, mbid, { force });
+      if (!details) return c.json({ error: "Album not found" }, 404);
+      const { album } = details;
+      // A previewed or pinned edition limits the merged (deluxe-by-default) list.
+      const requestedEdition = String(c.req.valid("query").release || "").trim();
+      const editionId =
+        requestedEdition && requestedEdition !== mbid
+          ? requestedEdition
+          : readSelectedEdition(db, mbid)?.id;
+      let tracks = details.tracks;
+      if (editionId) {
+        const count = Number(details.editions.find((e) => e.id === editionId)?.trackCount || 0);
+        if (count > 0 && tracks.length > count) tracks = tracks.slice(0, count);
+      }
+      return c.json(tracks.map((t, i) => ({
+        id: String(t.forkId || `${mbid}-${i+1}`),
+        title: String(t.title || "Unknown Track"),
+        trackName: String(t.title || "Unknown Track"),
+        trackNumber: t.trackNumber ?? (i+1),
+        discNumber: t.discNumber ?? 1,
+        length: t.durationMs ?? null,
+        durationMs: t.durationMs ?? null,
+        artistName: String(album?.artistName || t.artistName || ""),
+        albumTitle: String(album?.title || ""),
+        recordingMbid: null,
+        preview_url: t.previewUrl ?? null,
+      })), 200);
+    }
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     const { release } = c.req.valid("query");
     try {
       const [album, tracks] = await Promise.all([
-        getAlbumByMbid(mbid, { withFallbackReleases: true }).catch(() => null),
+        getAlbumByMbid(mbid, { withFallbackReleases: true, forceRefresh: force }).catch(() => null),
         getAlbumTracksByAlbumMbid(mbid, {
           chooseRelease: (group) => chooseAlbumEdition(group, release),
         }),
@@ -324,6 +464,36 @@ export default new Hono<AppEnv>()
   })
   .get("/release-group/:mbid/previews", noCache, validate("query", previewsQuery), async (c) => {
     const mbid = c.req.param("mbid");
+    if (mbid.startsWith("fork-album-")) {
+      const { getForkDb } = await import("../../../fork/db/forkDb.ts");
+      const db = getForkDb();
+      const ref = db.prepare(`SELECT provider_id, external_id FROM fork_source_refs WHERE entity_kind='album' AND entity_fork_id=? ORDER BY provider_id`).all(mbid) as any[];
+      const dz = ref.find((r:any)=>r.provider_id==='deezer');
+      const previews: Record<string, { preview_url: string; previewProvider?: string; previewTrackId?: string }> = {};
+      if (dz?.external_id) {
+        try {
+          const { deezerSend } = await import("../../../services/apiClients/deezer.ts");
+          const data:any = await deezerSend(`/album/${encodeURIComponent(String(dz.external_id))}`, { timeoutMs: 8000, query: {} });
+          const items = Array.isArray(data?.tracks?.data) ? data.tracks.data : [];
+          items.forEach((it: any, idx: number) => {
+            const key = String(it?.isrc || it?.id || it?.title || "");
+            const preview = it?.preview ? String(it.preview) : null;
+            if (preview) previews[key] = { preview_url: preview, previewProvider: "deezer", previewTrackId: it?.id ? String(it.id) : undefined };
+            // also expose index-based key
+            if (preview) previews[`idx:${idx}`] = { preview_url: preview, previewProvider: "deezer", previewTrackId: it?.id ? String(it.id) : undefined };
+          });
+          // also map by stored fork track ids
+          const stored = db.prepare(`SELECT fork_id, isrc, title, track_number FROM fork_tracks WHERE album_fork_id=?`).all(mbid) as any[];
+          for (let i = 0; i < stored.length; i++) {
+            const t: any = stored[i];
+            const match = items.find((it:any) => (t.isrc && it?.isrc === t.isrc) || (it?.track_position != null && Number(it.track_position) === Number(t.track_number))) || items[i] || items[(Number(t.track_number) || (i+1)) - 1];
+            const preview = match?.preview ? String(match.preview) : null;
+            if (preview) previews[String(t.fork_id)] = { preview_url: preview, previewProvider: "deezer", previewTrackId: match?.id ? String(match.id) : undefined };
+          }
+        } catch {}
+      }
+      return c.json({ previews, deezerArtistId: null, provider: dz ? "deezer" : null, matchedTrackCount: Object.keys(previews).length, totalTrackCount: 0, cover: null, links: {} }, 200);
+    }
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     const query = c.req.valid("query");
     const previews: Record<

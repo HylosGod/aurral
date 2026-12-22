@@ -16,6 +16,12 @@ import {
   type DownloadJob,
   type PipelineStep,
 } from "../downloadJobs/downloadTracker.ts";
+// Fork wiring point (import): temp-folder space gate.
+import {
+  HOLD_DELAY_SECONDS,
+  spaceGateHoldsMove,
+  spaceGateHoldsNewDownloads,
+} from "../../fork/spaceGate/gate.ts";
 import { deferForInactiveOwner } from "../downloadJobs/playlistOwnerStatus.ts";
 import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
@@ -75,7 +81,9 @@ import {
 } from "../aurralHistoryService.ts";
 
 export const POLL_SECONDS = 15;
-const POLL_LIMIT_MS = 24 * 60 * 60 * 1000;
+// A download that never finishes must not hold one of the few pipeline slots
+// for a whole day: three stuck albums were starving everything else.
+const POLL_LIMIT_MS = 2 * 60 * 60 * 1000;
 const MAX_ALBUM_CANDIDATES = 5;
 const FILED_FALLBACK_SCAN = 8;
 const FILED_GIVE_UP = 16;
@@ -288,6 +296,19 @@ async function handleAlbumSearch(
   if (!job || job.status === "failed" || job.status === "done") return null;
   startSearch(job, source);
   const release = await attemptRelease(payload, job);
+  if (release && !payload.manualSelection && !job.manualReplacementSearch) {
+    const { trySoundtrackLibraryConversion } = await import(
+      "../library/soundtrackLibrary.ts"
+    );
+    if (
+      await trySoundtrackLibraryConversion({
+        job,
+        groupJobs: albumGrabJobs(payload),
+        manifest: release,
+      })
+    )
+      return null;
+  }
   const denied = deniedAlbumSources([job, ...albumGrabJobs(payload)], source.id);
   let results: AlbumResult[];
   try {
@@ -774,6 +795,8 @@ async function handleDownload(
   if (!candidate || !v.is(trackResult, result)) {
     return helpers.failOrTryNextSource(payload, job, "No search result to download");
   }
+  // Fork wiring point (docs/FORK.md): space gate holds a source download before it starts.
+  if (spaceGateHoldsNewDownloads()) return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
   recordTrackJobDownloading(job);
   const joinOutcome = await joinExistingSourceDownload(payload, source, job, result);
   if (joinOutcome.stopped) return null;
@@ -953,7 +976,7 @@ async function pollPendingSource(
   const status = await readStatus(checked, source, source.status, directory);
   const expired = Date.now() - pollingSince >= POLL_LIMIT_MS;
   if ("unreadPolls" in status) {
-    if (expired) throw new DownloadSourceError("didn't finish the download within a day");
+    if (expired) throw new DownloadSourceError("didn't finish the download within two hours");
     return { ...checked, phase: "poll", pollingSince, ...status, delaySeconds: POLL_SECONDS };
   }
   const current = { ...checked, unreadPolls: 0 };
@@ -962,7 +985,7 @@ async function pollPendingSource(
     return null;
   }
   if (!status.done) {
-    if (expired) throw new DownloadSourceError("didn't finish the download within a day");
+    if (expired) throw new DownloadSourceError("didn't finish the download within two hours");
     return { ...current, phase: "poll", pollingSince, delaySeconds: POLL_SECONDS };
   }
   return handleCompletedPollStatus(current, source, job, status, directory, pollingSince);
@@ -988,8 +1011,16 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
   if (!job || job.status === "failed" || job.status === "done") return null;
   let imported = false;
   const settled = { ...payload, pendingId: null };
+  const downloaded = await downloadedFiles(payload, source);
+  // Fork wiring point (docs/FORK.md): space gate holds the album move into the Library.
+  if (
+    !payload.importedFiles &&
+    downloaded[0] &&
+    spaceGateHoldsMove(downloaded[0], resolveDownloadRoot())
+  )
+    return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
   const next = await finishAlbumGrab(settled, {
-    filePaths: await downloadedFiles(payload, source),
+    filePaths: downloaded,
     inPlace: Boolean(payload.importedFiles),
     preserveSource:
       Boolean(payload.pendingId) &&
@@ -1129,6 +1160,16 @@ function validateSourceDownloadFile(
   });
 }
 
+// Fork wiring point (docs/FORK.md): space gate holds the move into the Library.
+function holdForSpaceGate<Payload extends object>(
+  payload: Payload,
+  filePath: string,
+  inPlace: boolean,
+) {
+  if (inPlace || !spaceGateHoldsMove(filePath, resolveDownloadRoot())) return null;
+  return { ...payload, delaySeconds: HOLD_DELAY_SECONDS };
+}
+
 async function handleFinalize(
   payload: SourcePayload,
   source: DownloadSource,
@@ -1174,8 +1215,9 @@ async function handleFinalize(
       validation,
     });
   }
-  const inactiveOwner = deferForInactiveOwner(payload, job);
-  if (inactiveOwner) return inactiveOwner;
+  const deferred =
+    deferForInactiveOwner(payload, job) ?? holdForSpaceGate(payload, filePath, inPlace);
+  if (deferred) return deferred;
   return commitValidatedDownload({
     payload,
     source,

@@ -133,6 +133,8 @@ export interface DownloadJobsRow {
   album_grab_failures: number;
   request_group_id: string | null;
   reused_library_file: number;
+  require_explicit: number;
+  replacement_source: string | null;
   started_by_playlist: string | null;
   cause: string | null;
   cause_playlist_id: string | null;
@@ -789,6 +791,8 @@ export interface UsersRow {
   api_key: string | null;
   api_key_hash: string | null;
   blend: number;
+  email: string | null;
+  must_change_password: number;
 }
 
 export interface WrappedReportsRow {

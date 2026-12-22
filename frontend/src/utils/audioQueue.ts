@@ -64,6 +64,7 @@ export type QueueTrackInput = {
   artistName?: string | null;
   artistId?: string | number | null;
   artistMbid?: string | number | null;
+  artistMbids?: (string | number)[] | null;
   album?: string | null;
   albumName?: string | null;
   albumId?: string | number | null;
@@ -199,6 +200,11 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
     trackMbid: firstDefined(track.trackMbid, overrides.trackMbid),
     ...buildQueueTrackLibraryRefs(track),
     ...overrides,
+    // Every credited artist MBID, in credit order, when the file carries them.
+    artistMbids: [...(track.artistMbids ?? []), ...(overrides.artistMbids ?? [])]
+      .map((mbid) => String(mbid ?? "").trim())
+      .filter(Boolean)
+      .filter((mbid, index, list) => list.indexOf(mbid) === index),
   };
   return {
     ...merged,

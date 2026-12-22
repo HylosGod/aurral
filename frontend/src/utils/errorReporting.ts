@@ -1,4 +1,4 @@
-import { logsClient } from "./api/clients/logs.ts";
+import { recordTelemetry } from "./telemetry.ts";
 
 type Source = "error" | "rejection" | "react";
 
@@ -12,17 +12,13 @@ export function reportClientError(source: Source, problem: unknown, componentSta
   if (reported.size >= MAX_REPORTS || reported.has(key)) return;
   reported.add(key);
   const stack = [error.stack, componentStack].filter(Boolean).join("\n");
-  void logsClient.client
-    .$post({
-      json: {
-        source,
-        name: error.name.slice(0, 200),
-        message: error.message.slice(0, 2000),
-        ...(stack && { stack: stack.slice(0, 8000) }),
-        page: window.location.pathname.slice(0, 500),
-      },
-    })
-    .catch(() => {});
+  recordTelemetry({
+    kind: source,
+    level: "error",
+    name: error.name.slice(0, 200),
+    message: error.message.slice(0, 2000),
+    ...(stack && { stack: stack.slice(0, 8000) }),
+  });
 }
 
 export function startErrorReporting() {

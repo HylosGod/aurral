@@ -42,6 +42,7 @@ import {
   stopZygotesBeforeExit,
 } from "./desktopLifecycle.ts";
 import { createDesktopSettings, type WindowBounds } from "./desktopSettings.ts";
+import { embedHostOrigin } from "./embedHost.ts";
 import { removeLocalServerData } from "./desktopTeardown.ts";
 import { applyLinuxEarlyStartup } from "./linuxEarlyStartup.ts";
 import { createLocalServer, type ServerLayout } from "./localServer.ts";
@@ -745,6 +746,7 @@ function start() {
       typeof url === "string" ? signIn.finish(url) : { error: "invalid_request" },
     "signIn:cancel": () => signIn.cancel(),
     "folder:choose": () => chooseFolder(),
+    "youtube:embed-origin": () => embedHostOrigin(),
   };
 
   const fromApp = (event: IpcMainEvent | IpcMainInvokeEvent) =>

@@ -12,7 +12,10 @@ const DISCOVERY_NETWORK_CONCURRENCY = 6;
 const DISCOVERY_CANDIDATE_MULTIPLIER = 2.5;
 const DISCOVERY_RECOMMENDATIONS_MAX = 500;
 export const DISCOVERY_RECOMMENDATIONS_PER_REFRESH = 200;
-export const DISCOVERY_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
+// Rebuild recommendations every three days. The refresh job is shared, so
+// this applies to every account; per-user intervals would need a separate
+// scheduler for each user namespace.
+export const DISCOVERY_REFRESH_MS = 3 * 24 * 60 * 60 * 1000;
 
 export const getDiscoveryRecommendationPoolLimit = () => DISCOVERY_RECOMMENDATIONS_MAX;
 

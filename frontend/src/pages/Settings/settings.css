@@ -625,7 +625,7 @@ button:is(.settings-dialog__link, .settings-service) {
   .settings-dialog-backdrop > .settings-dialog {
     grid-template-columns: minmax(0, 1fr);
     width: 100%;
-    height: 100dvh;
+    height: calc(var(--app-vh, 1vh) * 100);
     padding-top: env(safe-area-inset-top, 0px);
     border: 0;
     border-radius: 0;
