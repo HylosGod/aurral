@@ -66,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.aurral.app.playback.PlaybackController
 import org.aurral.app.playback.PlaybackService
+import org.aurral.app.update.UpdateBridge
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -530,6 +531,8 @@ fun AurralWebScreen(
                         },
                         "AurralVoice",
                     )
+                    // The web UI checks the server for a newer shell APK.
+                    addJavascriptInterface(UpdateBridge(context, serverUrl), "AurralUpdate")
                     webChromeClient = object : WebChromeClient() {
                         // Page console errors show up in logcat (and DevTools).
                         override fun onConsoleMessage(message: ConsoleMessage): Boolean {

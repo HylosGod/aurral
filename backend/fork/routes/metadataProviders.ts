@@ -22,6 +22,7 @@ import {
 import { beetsDiscoveryReport, ensureBeetsDiscovery, forkRegistry } from "../service.ts";
 import forkTools from "./forkTools.ts";
 import accessRequests from "./accessRequests.ts";
+import androidUpdates from "./androidUpdates.ts";
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -148,6 +149,7 @@ export default new Hono<AppEnv>()
   .basePath("/fork")
   .route("/", forkTools)
   .route("/", accessRequests)
+  .route("/", androidUpdates)
   .get("/metadata-providers", requireAuth, requireAdmin, async (c) =>
     c.json(await listProviders(), 200),
   )

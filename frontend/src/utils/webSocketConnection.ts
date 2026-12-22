@@ -378,19 +378,26 @@ export const waitForWebSocketClientId = (timeoutMs = 3000): Promise<string | nul
 // online event alone is not enough. The Android shell dispatches
 // aurral:networkchange; both paths retry immediately instead of waiting for
 // the exponential backoff or the 30-second heartbeat.
+let networkChangeTimer: ReturnType<typeof setTimeout> | null = null;
 const handleNetworkChange = () => {
-  reconnectAttempts = 0;
-  recordTelemetry({
-    kind: "websocket",
-    level: "info",
-    message: "network change: reconnecting socket",
-    details: { readyState: socket?.readyState ?? null },
-  });
-  if (!socket || socket.readyState !== OPEN) {
-    connectSocket();
-    return;
-  }
-  sendHeartbeat(socket);
+  // Wi-Fi/cellular switches fire several connectivity events in a burst.
+  // Coalesce them so one switch cannot cause several reconnect cycles.
+  if (networkChangeTimer) clearTimeout(networkChangeTimer);
+  networkChangeTimer = setTimeout(() => {
+    networkChangeTimer = null;
+    reconnectAttempts = 0;
+    recordTelemetry({
+      kind: "websocket",
+      level: "info",
+      message: "network change: reconnecting socket",
+      details: { readyState: socket?.readyState ?? null },
+    });
+    if (!socket || socket.readyState !== OPEN) {
+      connectSocket();
+      return;
+    }
+    sendHeartbeat(socket);
+  }, 1500);
 };
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {

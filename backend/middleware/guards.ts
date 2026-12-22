@@ -137,6 +137,9 @@ const tokenPaths = [
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
   /^\/api\/deezer\/preview$/i,
+  // The Android updater downloads the APK outside the page, with a token
+  // query like the media streams.
+  /^\/api\/fork\/android\/update\/apk$/i,
 ];
 
 const tokenArtworkPaths = [
