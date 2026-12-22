@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Hono, type ErrorHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { apiEtag } from "../middleware/apiEtag.ts";
-import { logger } from "../services/logger.ts";
+import { logger, withLogContext } from "../services/logger.ts";
 import artists from "./artists/index.ts";
 import auth from "./auth.ts";
 import backup from "./backup.ts";
@@ -61,6 +62,14 @@ const jsonBodyLimit = bodyLimit({
 });
 
 export const api = new Hono<AppEnv>()
+  // Every API response carries an ID the client can quote in a bug report.
+  // Incoming IDs are kept when they are sane so a client retry stays linked.
+  .use(async (c, next) => {
+    const incoming = c.req.header("x-request-id")?.trim() ?? "";
+    const requestId = /^[A-Za-z0-9._:-]{8,100}$/.test(incoming) ? incoming : randomUUID();
+    c.header("X-Request-Id", requestId);
+    await withLogContext({ req: requestId }, next);
+  })
   .use(apiEtag)
   .use((c, next) =>
     c.req.header("content-type")?.includes("json") ? jsonBodyLimit(c, next) : next(),

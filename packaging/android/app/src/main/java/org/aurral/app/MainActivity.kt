@@ -2,6 +2,7 @@ package org.aurral.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.webkit.WebView
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,9 +22,25 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // Lets `chrome://inspect` and adb DevTools see the WebView in debug builds.
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        installCrashRecorder()
         requestedPath.value = intent?.getStringExtra(ApprovalNotifier.EXTRA_PATH)
         setContent {
             AurralApp(requestedPath = requestedPath.value)
+        }
+    }
+
+    // The JVM cannot do work after an uncaught exception, so save the stack
+    // for the next launch and let the web layer upload it.
+    private fun installCrashRecorder() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                getSharedPreferences("aurral-diagnostics", MODE_PRIVATE)
+                    .edit()
+                    .putString("last-crash", Log.getStackTraceString(error))
+                    .apply()
+            } catch (_: Throwable) {}
+            previous?.uncaughtException(thread, error)
         }
     }
 

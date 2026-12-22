@@ -5,6 +5,7 @@ import "@fontsource-variable/inter/opsz.css";
 import "./index.css";
 import { installViewportHeight } from "./utils/viewportHeight.ts";
 import { reportClientError, startErrorReporting } from "./utils/errorReporting.ts";
+import { installTelemetry } from "./utils/telemetry.ts";
 
 installViewportHeight();
 import { getBootstrapStatus } from "./utils/appHealth.ts";
@@ -49,6 +50,7 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
     sessionStorage?.setItem(UPDATE_RELOAD_AT_KEY, String(Date.now()));
     window.location.reload();
   });
+  installTelemetry();
   startErrorReporting();
   const routePath = getAppRoutePath();
   const rawSource = (new URLSearchParams(window.location.search).get("source") || "").trim();

@@ -47,13 +47,73 @@ const listQuery = v.object({
   limit: v.optional(positive(1000), "200"),
 });
 
-const clientError = v.object({
-  source: v.picklist(["error", "rejection", "react"]),
-  name: v.optional(v.pipe(v.string(), v.maxLength(200))),
+const capped = (max: number) => v.pipe(v.string(), v.maxLength(max));
+const clientEvent = v.object({
+  kind: v.optional(
+    v.picklist([
+      "error",
+      "rejection",
+      "react",
+      "console",
+      "network",
+      "websocket",
+      "playback",
+      "lifecycle",
+      "native",
+    ]),
+  ),
+  source: v.optional(v.picklist(["error", "rejection", "react"])),
+  level: v.optional(v.picklist(LOG_LEVELS)),
+  at: v.optional(v.number()),
+  sessionId: v.optional(capped(100)),
+  deviceId: v.optional(capped(100)),
+  platform: v.optional(v.picklist(["web", "android", "ios", "desktop", "unknown"])),
+  appVersion: v.optional(capped(80)),
+  page: v.optional(capped(500)),
+  requestId: v.optional(capped(100)),
+  name: v.optional(capped(200)),
   message: v.pipe(v.string(), v.maxLength(2000)),
-  stack: v.optional(v.pipe(v.string(), v.maxLength(8000))),
-  page: v.optional(v.pipe(v.string(), v.maxLength(500))),
+  stack: v.optional(capped(8000)),
+  details: v.optional(v.record(v.string(), v.unknown())),
 });
+const clientBatch = v.object({
+  events: v.pipe(v.array(clientEvent), v.minLength(1), v.maxLength(50)),
+});
+const clientReport = v.union([clientEvent, clientBatch]);
+
+const isoAt = (at: number | undefined) => {
+  if (!at) return undefined;
+  const date = new Date(at);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+};
+
+type ClientEvent = v.InferOutput<typeof clientEvent>;
+
+const clientKind = (event: ClientEvent) => event.kind ?? event.source ?? "error";
+const clientLevel = (event: ClientEvent): "debug" | "info" | "warn" | "error" =>
+  event.level ?? (clientKind(event) === "console" ? "info" : "error");
+const clientError = (event: ClientEvent) =>
+  event.stack
+    ? Object.assign(new Error(event.message), {
+        name: event.name || "Error",
+        stack: event.stack,
+      })
+    : undefined;
+const clientData = (event: ClientEvent, username: string) => {
+  const at = isoAt(event.at);
+  return {
+    ...(event.details ?? {}),
+    kind: clientKind(event),
+    ...(event.page && { page: event.page }),
+    ...(event.sessionId && { sessionId: event.sessionId }),
+    ...(event.deviceId && { deviceId: event.deviceId }),
+    ...(event.platform && { platform: event.platform }),
+    ...(event.appVersion && { appVersion: event.appVersion }),
+    ...(event.requestId && { requestId: event.requestId }),
+    ...(at && { at }),
+    user: username,
+  };
+};
 
 const since = (value: number) => Date.now() - value * HOUR_MS;
 const freshSince = (start = 0) => {
@@ -66,25 +126,20 @@ export default new Hono<AppEnv>()
   .use(requireAuth)
   .post(
     "/client",
-    rateLimit({ windowMs: 60_000, limit: 30 }),
-    validate("json", clientError),
+    rateLimit({ windowMs: 60_000, limit: 60 }),
+    validate("json", clientReport),
     (c) => {
       const report = c.req.valid("json");
-      const error = Object.assign(new Error(report.message), {
-        name: report.name || "Error",
-        stack: report.stack,
-      });
-      recordLog(
-        "error",
-        "browser",
-        report.message || "Unknown error",
-        {
-          source: report.source,
-          page: report.page,
-          user: c.var.user.username,
-        },
-        { error },
-      );
+      const events = "events" in report ? report.events : [report];
+      for (const event of events) {
+        recordLog(
+          clientLevel(event),
+          "client",
+          event.message || "Client event",
+          clientData(event, c.var.user.username),
+          { error: clientError(event) },
+        );
+      }
       return c.body(null, 204);
     },
   )

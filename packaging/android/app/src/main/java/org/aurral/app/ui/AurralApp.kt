@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import android.util.Log
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.aurral.app.connect.ConnectScreen
 import org.aurral.app.notify.ApprovalNotifier
@@ -138,6 +142,32 @@ fun AurralApp(requestedPath: String? = null) {
         onDispose { connector?.stop() }
     }
 
+    // A Wi-Fi/cellular switch leaves the userspace netstack unable to carry
+    // large streams until the tailnet is recreated. Restart it in place on the
+    // same loopback port, after a short debounce, so the WebView origin and
+    // session survive.
+    val scope = rememberCoroutineScope()
+    var tailnetRestart by remember { mutableStateOf<Job?>(null) }
+    var webReloadSignal by remember { mutableStateOf(0) }
+    val onNetworkChanged: () -> Unit = {
+        tailnetRestart?.cancel()
+        tailnetRestart = scope.launch {
+            delay(5000)
+            val active = connector ?: return@launch
+            Log.i("AurralTailnet", "network changed; restarting embedded tailnet")
+            active.stop()
+            delay(1000)
+            val started = active.start()
+            Log.i(
+                "AurralTailnet",
+                "tailnet restart started=$started url=${active.localProxyBaseUrl()}",
+            )
+            // The WebView was probably showing its error page by now. Reload
+            // it only once the proxy is listening again.
+            if (started) webReloadSignal += 1
+        }
+    }
+
     /** Fingerprint check before a saved session is used. */
     fun promptUnlock() {
         val activity = context as? FragmentActivity ?: return
@@ -230,6 +260,8 @@ fun AurralApp(requestedPath: String? = null) {
             }
             else -> AurralWebScreen(
                 serverUrl = current,
+                onNetworkChanged = onNetworkChanged,
+                reloadSignal = webReloadSignal,
                 openPath = requestedPath,
                 injectToken = injectToken,
                 onInjected = { injectToken = null },

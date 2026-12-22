@@ -1,5 +1,6 @@
 import { createPlayTracker } from "./playTracker.ts";
 import { API_BASE_URL } from "./api/core.ts";
+import { recordTelemetry } from "./telemetry.ts";
 
 type AudioSnapshot = {
   isLoading: boolean;
@@ -115,8 +116,73 @@ function fetchLoudness(src: string): Loudness {
   return { controller, lufs };
 }
 
+const streamPath = (src: string) => {
+  try {
+    return new URL(src, "http://local").pathname.slice(0, 300);
+  } catch {
+    return "";
+  }
+};
+
+// Records every real halt, the resume that follows it, media errors and track
+// ends. This is what turns "it hiccuped" into a timeline entry with a reason.
+function installPlaybackTelemetry(node: HTMLAudioElement) {
+  if (typeof node.addEventListener !== "function") return;
+  let stalledAt: number | null = null;
+  const halt = (reason: string) => {
+    if (stalledAt != null) return;
+    stalledAt = Date.now();
+    recordTelemetry({
+      kind: "playback",
+      level: "warn",
+      message: `playback halted (${reason})`,
+      details: {
+        src: streamPath(node.currentSrc || node.src),
+        atSec: Math.round(node.currentTime),
+        readyState: node.readyState,
+        networkState: node.networkState,
+      },
+    });
+  };
+  node.addEventListener("waiting", () => halt("waiting"));
+  node.addEventListener("stalled", () => halt("stalled"));
+  node.addEventListener("playing", () => {
+    if (stalledAt == null) return;
+    const stalledMs = Date.now() - stalledAt;
+    stalledAt = null;
+    recordTelemetry({
+      kind: "playback",
+      level: "info",
+      message: "playback resumed",
+      details: { src: streamPath(node.currentSrc || node.src), stalledMs },
+    });
+  });
+  node.addEventListener("error", () => {
+    recordTelemetry({
+      kind: "playback",
+      level: "error",
+      message: "playback failed",
+      details: {
+        src: streamPath(node.currentSrc || node.src),
+        code: node.error?.code ?? null,
+        reason: node.error?.message || null,
+        atSec: Math.round(node.currentTime),
+      },
+    });
+  });
+  node.addEventListener("ended", () =>
+    recordTelemetry({
+      kind: "playback",
+      level: "info",
+      message: "playback ended",
+      details: { src: streamPath(node.currentSrc || node.src) },
+    }),
+  );
+}
+
 export function createAudioEngine(createNode: () => HTMLAudioElement = () => new Audio()) {
   const node = createNode();
+  installPlaybackTelemetry(node);
   const outputNode: OutputCapableAudio = node;
   node.preload = "auto";
   if (typeof node.setAttribute === "function") {

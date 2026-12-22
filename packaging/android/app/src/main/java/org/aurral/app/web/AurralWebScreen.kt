@@ -3,6 +3,7 @@ package org.aurral.app.web
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -106,6 +108,8 @@ fun AurralWebScreen(
     serverUrl: String,
     onDisconnect: () -> Unit,
     onChangeServer: () -> Unit,
+    onNetworkChanged: () -> Unit = {},
+    reloadSignal: Int = 0,
     openPath: String? = null,
     /** Token from a biometric unlock, put into the page storage once. */
     injectToken: String? = null,
@@ -139,6 +143,9 @@ fun AurralWebScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
     val failures = remember { mutableListOf<Long>() }
+    // During a deliberate tailnet restart the proxy is down on purpose; a
+    // burst of failed requests must not raise the fatal error screen.
+    var suppressFailuresUntil by remember { mutableStateOf(0L) }
     val serverOrigin = remember(serverUrl) { Uri.parse(serverUrl) }
     // Tell the web player when the phone moves between Wi-Fi and cellular.
     // tsnet rebinds its sockets on its own, but the page otherwise only finds
@@ -149,6 +156,8 @@ fun AurralWebScreen(
         val callback = object : ConnectivityManager.NetworkCallback() {
             private fun notifyChanged() {
                 view?.post {
+                    suppressFailuresUntil = System.currentTimeMillis() + 20_000
+                    onNetworkChanged()
                     view.evaluateJavascript(
                         "window.dispatchEvent(new Event('aurral:networkchange'))",
                         null,
@@ -168,6 +177,7 @@ fun AurralWebScreen(
     // a native screen instead of an endless spinner.
     fun noteFailure(message: String) {
         val now = System.currentTimeMillis()
+        if (now < suppressFailuresUntil) return
         failures.add(now)
         failures.removeAll { now - it > 30_000 }
         if (failures.size >= 8) loadError = message
@@ -197,6 +207,31 @@ fun AurralWebScreen(
             { result -> Log.i("AurralUnlock", "login form filled: " + result) },
         )
         onLoginInjected()
+    }
+
+    // The parent asks for this after it has restarted the tailnet proxy.
+    LaunchedEffect(reloadSignal, webView) {
+        if (reloadSignal <= 0) return@LaunchedEffect
+        val view = webView ?: return@LaunchedEffect
+        failures.clear()
+        retries = 0
+        loadError = null
+        loading = true
+        view.loadUrl(serverUrl)
+    }
+
+    // While the banner is up, keep trying quietly with backoff. A successful
+    // page load clears loadError and cancels this effect.
+    LaunchedEffect(loadError, webView) {
+        if (loadError == null || webView == null) return@LaunchedEffect
+        var waitMs = 5000L
+        while (true) {
+            delay(waitMs)
+            val view = webView ?: break
+            if (view.url?.startsWith(serverUrl) == true) view.reload()
+            else view.loadUrl(serverUrl)
+            waitMs = (waitMs * 2).coerceAtMost(30_000L)
+        }
     }
 
     // A tapped notification opens the page it points at (e.g. approvals).
@@ -498,6 +533,22 @@ fun AurralWebScreen(
                                 "AurralWeb",
                                 "${message.message()} @ ${message.sourceId()}:${message.lineNumber()}",
                             )
+                            // Warnings and errors also go to the server's debug
+                            // telemetry; debug/info lines stay in logcat only.
+                            val level = when (message.messageLevel()) {
+                                ConsoleMessage.MessageLevel.ERROR -> "error"
+                                ConsoleMessage.MessageLevel.WARNING -> "warning"
+                                else -> null
+                            }
+                            if (level != null) {
+                                val payload =
+                                    "window.__aurralNativeLog && window.__aurralNativeLog({level:" +
+                                        JSONObject.quote(level) +
+                                        ",message:" + JSONObject.quote(message.message()) +
+                                        ",source:" + JSONObject.quote(message.sourceId()) +
+                                        ",line:" + message.lineNumber() + "})"
+                                webView?.post { webView?.evaluateJavascript(payload, null) }
+                            }
                             return true
                         }
 
@@ -541,9 +592,24 @@ fun AurralWebScreen(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             loading = false
-                            if (url?.startsWith(serverUrl) == true) retries = 0
+                            if (url?.startsWith(serverUrl) == true) {
+                                retries = 0
+                                failures.clear()
+                                suppressFailuresUntil = 0
+                                loadError = null
+                            }
                             view?.evaluateJavascript(PIN_VIEWPORT_HEIGHT_SCRIPT, null)
-
+                            // A crash from the previous launch is waiting on disk.
+                            val prefs = context.getSharedPreferences("aurral-diagnostics", Context.MODE_PRIVATE)
+                            val crash = prefs.getString("last-crash", null)
+                            if (crash != null) {
+                                view?.evaluateJavascript(
+                                    "window.__aurralNativeCrash && window.__aurralNativeCrash(" +
+                                        JSONObject.quote(crash) + ")",
+                                    null,
+                                )
+                                prefs.edit().remove("last-crash").apply()
+                            }
                         }
 
                         override fun onReceivedError(
@@ -560,7 +626,11 @@ fun AurralWebScreen(
                             // The tailnet proxy can refuse the very first dial
                             // while the tunnel settles: retry before giving up.
                             retries += 1
-                            if (retries <= 5 && failures.size < 8) {
+                            // While a tailnet restart is settling, keep
+                            // retrying quietly for longer instead of giving up.
+                            val retryLimit =
+                                if (System.currentTimeMillis() < suppressFailuresUntil) 15 else 5
+                            if (retries <= retryLimit && failures.size < 8) {
                                 view?.postDelayed({ view.reload() }, 3000)
                             }
                         }
@@ -610,34 +680,38 @@ fun AurralWebScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        // A silent black screen is never the answer: show what failed.
+        // A tiny, non-blocking banner instead of taking over the whole page.
         loadError?.let { errorText ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "Couldn't open your server",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    "Offline",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     errorText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        failures.clear()
-                        loadError = null
-                        loading = true
-                        webView?.reload()
-                    }) { Text("Retry") }
-                    Button(onClick = onChangeServer) { Text("Change server") }
-                }
+                TextButton(onClick = {
+                    failures.clear()
+                    loadError = null
+                    loading = true
+                    suppressFailuresUntil = 0
+                    webView?.loadUrl(serverUrl)
+                }) { Text("Reconnect") }
+                TextButton(onClick = onChangeServer) { Text("Server") }
             }
         }
         // On the server's sign-in form: one fingerprint instead of typing the
