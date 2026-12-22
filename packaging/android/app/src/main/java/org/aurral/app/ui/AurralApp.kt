@@ -148,23 +148,29 @@ fun AurralApp(requestedPath: String? = null) {
     // session survive.
     val scope = rememberCoroutineScope()
     var tailnetRestart by remember { mutableStateOf<Job?>(null) }
+    var lastTailnetRestart by remember { mutableStateOf(0L) }
     var webReloadSignal by remember { mutableStateOf(0) }
     val onNetworkChanged: () -> Unit = {
-        tailnetRestart?.cancel()
-        tailnetRestart = scope.launch {
-            delay(5000)
-            val active = connector ?: return@launch
-            Log.i("AurralTailnet", "network changed; restarting embedded tailnet")
-            active.stop()
-            delay(1000)
-            val started = active.start()
-            Log.i(
-                "AurralTailnet",
-                "tailnet restart started=$started url=${active.localProxyBaseUrl()}",
-            )
-            // The WebView was probably showing its error page by now. Reload
-            // it only once the proxy is listening again.
-            if (started) webReloadSignal += 1
+        // Never cancel a restart mid-flight: it may already have stopped the
+        // proxy and be about to start it again. Ignore events while one runs.
+        if (tailnetRestart?.isActive != true) {
+            tailnetRestart = scope.launch {
+                delay(5000)
+                val now = System.currentTimeMillis()
+                if (now - lastTailnetRestart < 120_000) return@launch
+                lastTailnetRestart = now
+                val active = connector ?: return@launch
+                Log.i("AurralTailnet", "network changed; restarting embedded tailnet")
+                active.stop()
+                delay(1000)
+                val started = active.start()
+                Log.i(
+                    "AurralTailnet",
+                    "tailnet restart started=$started url=${active.localProxyBaseUrl()}",
+                )
+                // Reload only once the proxy is listening again.
+                if (started) webReloadSignal += 1
+            }
         }
     }
 

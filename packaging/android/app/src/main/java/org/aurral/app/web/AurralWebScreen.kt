@@ -156,8 +156,12 @@ fun AurralWebScreen(
         val callback = object : ConnectivityManager.NetworkCallback() {
             private fun notifyChanged() {
                 view?.post {
-                    suppressFailuresUntil = System.currentTimeMillis() + 20_000
-                    onNetworkChanged()
+                    // A healthy page does not need the tailnet torn down; only
+                    // restart when something has already failed.
+                    if (loadError != null || failures.isNotEmpty()) {
+                        suppressFailuresUntil = System.currentTimeMillis() + 20_000
+                        onNetworkChanged()
+                    }
                     view.evaluateJavascript(
                         "window.dispatchEvent(new Event('aurral:networkchange'))",
                         null,
@@ -709,6 +713,7 @@ fun AurralWebScreen(
                     loadError = null
                     loading = true
                     suppressFailuresUntil = 0
+                    onNetworkChanged()
                     webView?.loadUrl(serverUrl)
                 }) { Text("Reconnect") }
                 TextButton(onClick = onChangeServer) { Text("Server") }
