@@ -11,12 +11,19 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
 
 TOKEN_PATH = os.environ.get("AURRAL_TOKEN", "/tmp/opencode/aurral-token")
 STATE = os.environ.get("GUARDED_STATE", "/mnt/ssd/beets/config/guarded-pass.jsonl")
 LIBRARY = os.environ.get("BEETS_LIBRARY", "file:/tmp/opencode/beets-pretend/library.db?mode=ro")
 ENDPOINT = os.environ.get("AURRAL_URL", "http://127.0.0.1:3001").rstrip("/") + "/api/identify"
-LIMIT = int(sys.argv[1] if len(sys.argv) > 1 else 5)
+RESULTS = os.environ.get("RESCUE_RESULTS", "/mnt/ssd/beets/config/rescue-hints.jsonl")
+DONE = os.environ.get("RESCUE_DONE", "/mnt/ssd/beets/config/rescue-done.txt")
+SLEEP = float(os.environ.get("RESCUE_SLEEP_SECONDS", "1"))
+LIMIT = int(sys.argv[1] if len(sys.argv) > 1 else 0)
 MUSIC_ROOT = os.environ.get("MUSIC_ROOT", "/mnt/music")
 
 
@@ -53,6 +60,18 @@ with open(STATE, encoding="utf-8") as handle:
         if entry.get("match") is None or entry.get("match") < 90 or entry.get("trackDiff"):
             decisions[int(album_id)] = entry
 
+finished = set()
+try:
+    with open(DONE, encoding="utf-8") as handle:
+        finished = {int(value) for value in handle.read().split() if value.isdigit()}
+except FileNotFoundError:
+    pass
+decisions = {album_id: entry for album_id, entry in decisions.items() if album_id not in finished}
+os.makedirs(os.path.dirname(RESULTS), exist_ok=True)
+os.makedirs(os.path.dirname(DONE), exist_ok=True)
+results_out = open(RESULTS, "a", encoding="utf-8")
+done_out = open(DONE, "a", encoding="utf-8")
+
 db = sqlite3.connect(LIBRARY, uri=True)
 db.row_factory = sqlite3.Row
 
@@ -79,20 +98,38 @@ def recognize(path, scratch):
     )
     if cut.returncode != 0:
         return {"error": f"ffmpeg: {cut.stderr[:120]}"}
-    answer = subprocess.run(
-        [
-            "curl", "-s", "-m", "120", "-X", "POST",
-            "-H", f"Authorization: Bearer {token}",
-            "-F", f"audio=@{clip};type=audio/wav",
-            ENDPOINT,
-        ],
-        capture_output=True,
-        text=True,
+    boundary = f"----aurral{uuid.uuid4().hex}"
+    with open(clip, "rb") as handle:
+        audio = handle.read()
+    body = (
+        (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="audio"; filename="clip.wav"\r\n'
+            "Content-Type: audio/wav\r\n\r\n"
+        ).encode()
+        + audio
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+    request = urllib.request.Request(
+        ENDPOINT,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
     )
     try:
-        body = json.loads(answer.stdout)
+        with urllib.request.urlopen(request, timeout=120) as response:
+            answer = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        answer = error.read().decode("utf-8", "replace")
+    except Exception as error:
+        return {"error": str(error)[:120]}
+    try:
+        body = json.loads(answer)
     except Exception:
-        return {"error": answer.stdout[:120]}
+        return {"error": answer[:120]}
     hint = (body.get("matches") or [None])[0]
     if not hint:
         return {"error": body.get("message") or body.get("error") or "no match"}
@@ -104,8 +141,9 @@ def recognize(path, scratch):
 
 
 done = 0
+total = len(decisions)
 for album_id, decision in decisions.items():
-    if done >= LIMIT:
+    if LIMIT > 0 and done >= LIMIT:
         break
     album = db.execute("SELECT albumartist, album FROM albums WHERE id=?", (album_id,)).fetchone()
     items = db.execute(
@@ -130,7 +168,7 @@ for album_id, decision in decisions.items():
     best = max(tally.values(), key=len) if tally else []
     corroborated = bool(best) and agrees(best[0], album)
     consensus = best[0] if best and (len(best) >= 2 or corroborated) else None
-    print(
+    results_out.write(
         json.dumps(
             {
                 "albumId": album_id,
@@ -140,9 +178,20 @@ for album_id, decision in decisions.items():
                 "votes": votes,
                 "corroborated": corroborated,
                 "consensus": consensus,
-            }
-        ),
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+    results_out.flush()
+    done_out.write(f"{album_id}\n")
+    done_out.flush()
+    done += 1
+    print(
+        f"[{done}/{total}] album {album_id} votes={len(votes)} consensus={bool(consensus)}",
         flush=True,
     )
-    done += 1
+    time.sleep(SLEEP)
+results_out.close()
+done_out.close()
 print(f"rescued {done} album(s)", file=sys.stderr)
